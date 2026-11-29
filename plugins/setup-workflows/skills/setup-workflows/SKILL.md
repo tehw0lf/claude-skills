@@ -74,7 +74,6 @@ Every publishing job needs a `push` event **plus** its own non-empty input; miss
 | npm | `library_path` — **not** `libraries` |
 | PyPI | `tool: uv` **and** `publish_python_libraries: "true"` |
 | Firefox | `addon_guid` **and** `xpi_path` |
-| Android | `app_root` |
 | GitHub release | `artifact_path` **and** `publish_github_release: "true"` |
 | crates.io | `tool: cargo` |
 
@@ -111,7 +110,7 @@ jobs:
 
 **Every scope in `/tmp/required_permissions.txt`, whatever you publish.** The block above is what the orchestrator needed when this was written; the file is what it needs now. GitHub checks the whole call tree before starting — including jobs that will be skipped, like npm-audit-autofix in a Gradle repo — and a scope the caller does not grant ends the run in `startup_failure` with no job and no log. That is how a six-scope list broke `yaft-java`'s first run after npm-audit-autofix started requesting `pull-requests: write`.
 
-**No `secrets: inherit`.** Everything authenticates through OIDC. Add a `secrets:` block only for a Firefox (`AMO_API_KEY`, `AMO_API_SECRET`) or Android (`ANDROID_STOREPASS`) release, naming just those secrets:
+**No `secrets: inherit`.** Everything authenticates through OIDC. Add a `secrets:` block only for a Firefox (`AMO_API_KEY`, `AMO_API_SECRET`) release, naming just those secrets:
 
 ```yaml
     secrets:
