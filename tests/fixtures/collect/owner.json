@@ -15,15 +15,7 @@
         },
         "isArchived": false,
         "isFork": false,
-        "nameWithOwner": "Acme/one",
-        "url": "https://github.com/Acme/one",
-        "viewerCanAdminister": true,
-        "hasVulnerabilityAlertsEnabled": true,
-        "vulnerabilityAlerts": {
-         "totalCount": 0,
-         "nodes": []
-        },
-        "defaultBranchRef": null
+        "nameWithOwner": "Acme/one"
        },
        {
         "owner": {
@@ -31,15 +23,7 @@
         },
         "isArchived": false,
         "isFork": false,
-        "nameWithOwner": "other/x",
-        "url": "https://github.com/other/x",
-        "viewerCanAdminister": true,
-        "hasVulnerabilityAlertsEnabled": true,
-        "vulnerabilityAlerts": {
-         "totalCount": 0,
-         "nodes": []
-        },
-        "defaultBranchRef": null
+        "nameWithOwner": "other/x"
        },
        {
         "owner": {
@@ -47,15 +31,7 @@
         },
         "isArchived": false,
         "isFork": false,
-        "nameWithOwner": "acme/two",
-        "url": "https://github.com/acme/two",
-        "viewerCanAdminister": true,
-        "hasVulnerabilityAlertsEnabled": true,
-        "vulnerabilityAlerts": {
-         "totalCount": 0,
-         "nodes": []
-        },
-        "defaultBranchRef": null
+        "nameWithOwner": "acme/two"
        },
        {
         "owner": {
@@ -63,15 +39,7 @@
         },
         "isArchived": true,
         "isFork": false,
-        "nameWithOwner": "acme/old",
-        "url": "https://github.com/acme/old",
-        "viewerCanAdminister": true,
-        "hasVulnerabilityAlertsEnabled": true,
-        "vulnerabilityAlerts": {
-         "totalCount": 0,
-         "nodes": []
-        },
-        "defaultBranchRef": null
+        "nameWithOwner": "acme/old"
        }
       ]
      }
@@ -93,15 +61,7 @@
         },
         "isArchived": false,
         "isFork": true,
-        "nameWithOwner": "acme/forked",
-        "url": "https://github.com/acme/forked",
-        "viewerCanAdminister": true,
-        "hasVulnerabilityAlertsEnabled": true,
-        "vulnerabilityAlerts": {
-         "totalCount": 0,
-         "nodes": []
-        },
-        "defaultBranchRef": null
+        "nameWithOwner": "acme/forked"
        },
        {
         "owner": {
@@ -109,15 +69,7 @@
         },
         "isArchived": false,
         "isFork": false,
-        "nameWithOwner": "ACME/three",
-        "url": "https://github.com/ACME/three",
-        "viewerCanAdminister": true,
-        "hasVulnerabilityAlertsEnabled": true,
-        "vulnerabilityAlerts": {
-         "totalCount": 0,
-         "nodes": []
-        },
-        "defaultBranchRef": null
+        "nameWithOwner": "ACME/three"
        },
        {
         "owner": {
@@ -125,18 +77,82 @@
         },
         "isArchived": false,
         "isFork": false,
-        "nameWithOwner": "acme/four",
-        "url": "https://github.com/acme/four",
-        "viewerCanAdminister": true,
-        "hasVulnerabilityAlertsEnabled": true,
-        "vulnerabilityAlerts": {
-         "totalCount": 0,
-         "nodes": []
-        },
-        "defaultBranchRef": null
+        "nameWithOwner": "acme/four"
        }
       ]
      }
+    }
+   }
+  }
+ },
+ "repository": {
+  "Acme/one": {
+   "data": {
+    "repository": {
+     "nameWithOwner": "Acme/one",
+     "url": "https://github.com/Acme/one",
+     "viewerCanAdminister": true,
+     "hasVulnerabilityAlertsEnabled": true,
+     "vulnerabilityAlerts": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "defaultBranchRef": null
+    }
+   }
+  },
+  "acme/two": {
+   "data": {
+    "repository": {
+     "nameWithOwner": "acme/two",
+     "url": "https://github.com/acme/two",
+     "viewerCanAdminister": true,
+     "hasVulnerabilityAlertsEnabled": true,
+     "vulnerabilityAlerts": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "createdAt": "2026-01-02T00:00:00Z",
+        "securityVulnerability": {
+         "severity": "HIGH",
+         "firstPatchedVersion": {
+          "identifier": "1.0.1"
+         }
+        }
+       }
+      ]
+     },
+     "defaultBranchRef": null
+    }
+   }
+  },
+  "ACME/three": {
+   "data": {
+    "repository": {
+     "nameWithOwner": "ACME/three",
+     "url": "https://github.com/ACME/three",
+     "viewerCanAdminister": true,
+     "hasVulnerabilityAlertsEnabled": true,
+     "vulnerabilityAlerts": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "defaultBranchRef": null
+    }
+   }
+  },
+  "acme/four": {
+   "data": {
+    "repository": {
+     "nameWithOwner": "acme/four",
+     "url": "https://github.com/acme/four",
+     "viewerCanAdminister": true,
+     "hasVulnerabilityAlertsEnabled": true,
+     "vulnerabilityAlerts": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "defaultBranchRef": null
     }
    }
   }
