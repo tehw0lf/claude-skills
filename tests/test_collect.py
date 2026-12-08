@@ -37,6 +37,9 @@ if args[:2] == ["api", "graphql"]:
     elif "search(" in query:
         kind = "search"
         answer = fixture["search"]
+    elif "repository(" in query:  # after repositoryOwner, whose name contains "repository"
+        kind = "repository"
+        answer = fixture.get("repository", {{}}).get(fields.get("owner", "") + "/" + fields.get("name", ""))
     else:
         sys.exit("fake gh: unexpected query %r" % (query,))
     if os.environ.get("FAKE_GH_FAIL") == kind:
@@ -54,16 +57,22 @@ else:
 
 
 class CollectOwner(unittest.TestCase):
-    def run_script(self, args, fail=None):
-        """Run the script with `args`; return (CompletedProcess, [kind of each graphql call], cursors of the
-        contributed calls)."""
+    def run_script(self, args, fail=None, fixture=None):
+        """Run the script with `args` against tests/fixtures/collect/owner.json, or against `fixture` (a dict)
+        when given; return (CompletedProcess, [kind of each graphql call], cursors of the contributed calls).
+        The fields of each graphql call ({"kind", "query", "q", "owner", "name", ...}) are left in
+        self.graphql_calls."""
         with tempfile.TemporaryDirectory() as tmp:
             gh = Path(tmp) / "gh"
             gh.write_text(FAKE_GH.format(python=sys.executable))
             gh.chmod(0o755)
             log = Path(tmp) / "calls.log"
+            fixture_file = FIXTURES / "owner.json"
+            if fixture is not None:
+                fixture_file = Path(tmp) / "fixture.json"
+                fixture_file.write_text(json.dumps(fixture))
             env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
-                       FAKE_GH_FIXTURE=str(FIXTURES / "owner.json"), FAKE_GH_LOG=str(log),
+                       FAKE_GH_FIXTURE=str(fixture_file), FAKE_GH_LOG=str(log),
                        XDG_CACHE_HOME=str(Path(tmp) / "cache"), XDG_CONFIG_HOME=str(Path(tmp) / "config"))
             env.pop("INBOX_OWNER", None)
             env.pop("FAKE_GH_FAIL", None)
@@ -74,16 +83,23 @@ class CollectOwner(unittest.TestCase):
             calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         queries = []
         cursors = []
+        self.graphql_calls = []
         for call in calls:
             if call[:2] != ["api", "graphql"]:
                 continue
-            query = next(a for a in call if a.startswith("query="))
+            fields = dict(a.split("=", 1) for a in call[2:] if "=" in a and not a.startswith("-"))
+            query = fields["query"]
             kind = ("contributed" if "repositoriesContributedTo" in query else
-                    "repositories" if "repositoryOwner" in query else "search")
+                    "repositories" if "repositoryOwner" in query else
+                    "search" if "search(" in query else "repository")
             queries.append(kind)
+            self.graphql_calls.append(dict(fields, kind=kind))
             if kind == "contributed":
-                cursors.append(next((a[len("cursor="):] for a in call if a.startswith("cursor=")), None))
+                cursors.append(fields.get("cursor"))
         return proc, queries, cursors
+
+    def calls_of(self, kind):
+        return [call for call in self.graphql_calls if call["kind"] == kind]
 
     def header(self, proc):
         return dict(part.split("=", 1) for part in proc.stdout.splitlines()[0].split()[1:])
@@ -136,12 +152,71 @@ class CollectOwner(unittest.TestCase):
         proc, queries, _ = self.run_script(["--owner", "acme"])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertNotIn("contributed", queries)
+        self.assertNotIn("repository", queries)
+        self.assertEqual([call["q"] for call in self.calls_of("search")], ["user:acme is:open archived:false"])
         self.assertNotIn("contributed=", proc.stdout.splitlines()[0])
         self.assertEqual(self.header(proc)["repos"], "1")
 
+    def test_contributed_query_is_light(self):
+        self.run_script(["--owner", "Acme", "--contributed"])
+        for call in self.calls_of("contributed"):
+            self.assertNotIn("vulnerabilityAlerts", call["query"])
+            self.assertNotIn("statusCheckRollup", call["query"])
+
+    def test_details_read_per_kept_repository(self):
+        proc, _, _ = self.run_script(["--owner", "Acme", "--contributed"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        # one call per kept repository (from a thread pool, so in any order); none for the other owner, the
+        # archived one or the fork
+        self.assertEqual(sorted((call["owner"], call["name"]) for call in self.calls_of("repository")),
+                         sorted([("Acme", "one"), ("acme", "two"), ("ACME", "three"), ("acme", "four")]))
+        self.assertEqual(self.header(proc)["repos"], "4")
+        rows = [line.split("\t") for line in proc.stdout.splitlines() if not line.startswith("#")]
+        self.assertIn(["1", "SECURITY", "acme/two", "dependabot", "1 open, max high"],
+                      [row[:5] for row in rows])
+
+    def test_search_covers_listed_repositories(self):
+        proc, _, _ = self.run_script(["--owner", "Acme", "--contributed"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([call["q"] for call in self.calls_of("search")],
+                         ["repo:Acme/one repo:acme/two repo:ACME/three repo:acme/four is:open archived:false"])
+
+    def test_empty_list_runs_no_search(self):
+        proc, queries, _ = self.run_script(["--owner", "nobody", "--contributed"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(set(queries), {"contributed"})
+        self.assertEqual(self.header(proc)["repos"], "0")
+        self.assertIn("# NOTICE", proc.stdout)
+
+    def test_search_chunks(self):
+        names = [f"many/r{i:02}" for i in range(35)]
+        node = {"url": "https://github.com/x", "viewerCanAdminister": True, "hasVulnerabilityAlertsEnabled": True,
+                "vulnerabilityAlerts": {"totalCount": 0, "nodes": []}, "defaultBranchRef": None}
+        fixture = {
+            "contributed": {"": {"data": {"viewer": {"repositoriesContributedTo": {
+                "pageInfo": {"hasNextPage": False, "endCursor": None},
+                "nodes": [{"owner": {"login": "many"}, "isArchived": False, "isFork": False, "nameWithOwner": name}
+                          for name in names]}}}}},
+            "repository": {name: {"data": {"repository": dict(node, nameWithOwner=name)}} for name in names},
+            "search": json.loads((FIXTURES / "owner.json").read_text())["search"],
+        }
+        proc, _, _ = self.run_script(["--owner", "many", "--contributed", "40"], fixture=fixture)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.header(proc)["repos"], "35")
+        searches = [call["q"].split() for call in self.calls_of("search")]
+        self.assertEqual(len(searches), 2)
+        listed = []
+        for words in searches:
+            qualifiers = [word for word in words if word.startswith("repo:")]
+            self.assertLessEqual(len(qualifiers), 30)
+            self.assertNotIn("user:many", words)
+            listed += [word[len("repo:"):] for word in qualifiers]
+        self.assertEqual(sorted(listed), names)
+
     def test_failed_query_is_named(self):
         for fail, args in (("repositories", ["--owner", "acme"]), ("search", ["--owner", "acme"]),
-                           ("contributed", ["--owner", "acme", "--contributed"])):
+                           ("contributed", ["--owner", "acme", "--contributed"]),
+                           ("repository", ["--owner", "acme", "--contributed"])):
             with self.subTest(query=fail):
                 proc, _, _ = self.run_script(args, fail=fail)
                 self.assertNotEqual(proc.returncode, 0)

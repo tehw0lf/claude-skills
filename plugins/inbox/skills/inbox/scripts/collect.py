@@ -9,7 +9,12 @@ usage: collect.py                     refresh from GitHub for the default owner,
                                       --owner, but the repository list is only the owner's repositories
                                       (neither archived nor forks) among those the viewer recently
                                       contributed to, newest push first, at most N (default 30): a subset,
-                                      for an organisation whose full list fails. Needs --owner.
+                                      for an organisation whose full list fails. The contributions are read
+                                      with only the fields the filter needs, the details of each kept
+                                      repository with one `repository` query each, and the issue and pull
+                                      request search covers only the listed repositories (`repo:`
+                                      qualifiers, at most 30 per query; no search when none is listed).
+                                      Needs --owner.
        collect.py --repo <owner/name> the same list for one repository, live; writes no cache and takes no
                                       lock, so the owner's cache and the --summary line stay owner-wide
        collect.py --here              --repo for the repository `gh repo view` resolves for the current
@@ -85,7 +90,8 @@ Files, all in $XDG_CACHE_HOME/claude-inbox (default ~/.cache/claude-inbox):
 A `gh` call that fails or takes longer than 60 seconds is retried once for the repository list and
 the search and then ends the run non-zero, leaving the cache as it was, with a message that names the
 query: "collect.py: GitHub query <name> failed: ..." where <name> is `repositories` (the owner's list),
-`contributed` (the --contributed list), `repository` (one repository, --repo and --here) or `search`
+`contributed` (the --contributed list), `repository` (one repository: --repo and --here, and the
+per-repository read of each listed repository under --contributed) or `search`
 (issues and pull requests); for an organisation of the
 default run, a failed repository list or search becomes a SKIPPED line instead. An unreadable
 per-repository source becomes a SKIPPED line. The runs of a repository are read with one call for the newest 100 runs
@@ -118,6 +124,10 @@ IGNORE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "i
 GH_TIMEOUT = 60
 DEFAULT_CONTRIBUTED = 30
 SEARCH_LIMIT = 1000  # GitHub's search hands out no results beyond this
+# repo: qualifiers per search under --contributed. Checked against GitHub with 30 repositories of one public
+# account: the combined search counted as many open issues and PRs as the 30 single-repository searches
+# together. Larger chunks were not tried.
+SEARCH_CHUNK = 30
 DEP_BOTS = {"dependabot", "dependabot-preview", "renovate", "renovate-bot"}
 SEVERITIES = ["LOW", "MODERATE", "HIGH", "CRITICAL"]
 KINDS = [("SECURITY", "security"), ("CI", "failing default branches"), ("RUN", "failed runs"), ("PR", "PRs"),
@@ -147,10 +157,10 @@ query($cursor: String) {
         contributionTypes: [COMMIT, ISSUE, PULL_REQUEST, PULL_REQUEST_REVIEW],
         orderBy: {field: PUSHED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
-      nodes { owner { login } isArchived isFork %s }
+      nodes { owner { login } isArchived isFork nameWithOwner }
     }
   }
-}""" % REPO_FIELDS
+}"""
 
 ORGANIZATIONS = """
 query {
@@ -236,15 +246,30 @@ def contributed(owner, limit):
     """The first `limit` repositories of `owner` (case-insensitive, neither archived nor forks) among the
     viewer's contributions, newest push first. The API has no owner argument, so the filter runs here and
     pages are read until `limit` repositories were kept or the connection ends; no page is requested once
-    the limit is reached."""
-    kept = 0
+    the limit is reached. The pages carry only the fields the filter needs, so a repository the filter
+    drops costs no alert or check data; the REPO_FIELDS of each kept repository are read afterwards with one
+    `repository` query each (8 at a time), returned in list order."""
+    names = []
     for repo in graphql(CONTRIBUTED, {}, "contributed"):
         if repo["owner"]["login"].lower() != owner.lower() or repo["isArchived"] or repo["isFork"]:
             continue
-        yield repo
-        kept += 1
-        if kept >= limit:
-            return
+        names.append(repo["nameWithOwner"])
+        if len(names) >= limit:
+            break
+
+    def details(name):
+        login, _, short = name.partition("/")
+        return next(graphql(REPO, {}, "repository", owner=login, name=short))
+
+    with ThreadPoolExecutor(max_workers=8) as pool:  # a failed read raises its SystemExit here, in list()
+        return list(pool.map(details, names))
+
+
+def repo_searches(names):
+    """The issue and pull request searches for `names`: `repo:` qualifiers, which GitHub combines as
+    alternatives, at most SEARCH_CHUNK per query; none for no names."""
+    return [" ".join(f"repo:{name}" for name in names[start:start + SEARCH_CHUNK]) + " is:open archived:false"
+            for start in range(0, len(names), SEARCH_CHUNK)]
 
 
 def organizations():
@@ -351,23 +376,25 @@ def collect(owner, only=None, organisations=(), notes=(), default=False, limit=N
     `default` marks the default run, whose empty result points to /inbox <org>. With `limit`, the owner's
     repositories are only those of the viewer's recent contributions, at most `limit` (`contributed()`)."""
     rows, skipped, rules = [], list(notes), ignore_rules()
-    groups = []  # (owner, its repositories, search): only owners that were read
+    groups = []  # (owner, its repositories, its searches): only owners that were read
     if only:
         groups.append((owner, list(graphql(REPO, {}, "repository", owner=owner, name=only.partition("/")[2])),
-                       f"repo:{only} is:open"))
+                       [f"repo:{only} is:open"]))
         scope = only
     else:
         scope = owner
         for name in [owner, *organisations]:
             try:
-                found = (list(contributed(name, limit)) if limit
+                found = (contributed(name, limit) if limit
                          else list(graphql(REPOS, {}, "repositories", owner=name)))
             except SystemExit as error:  # the login's own list stays fatal, an organisation's does not
                 if name == owner:
                     raise
                 skipped.append(f"# SKIPPED repositories {name}/*: {clean(error.code).removeprefix('collect.py: ')}")
                 continue
-            groups.append((name, found, f"user:{name} is:open archived:false"))
+            # --contributed searches only the listed repositories (nothing when none was kept)
+            groups.append((name, found, repo_searches([repo["nameWithOwner"] for repo in found]) if limit
+                           else [f"user:{name} is:open archived:false"]))
     repos = [repo for _, found, _ in groups for repo in found]
     owners = ",".join(name for name, _, _ in groups)
 
@@ -427,10 +454,13 @@ def collect(owner, only=None, organisations=(), notes=(), default=False, limit=N
 
     known = {repo["nameWithOwner"] for repo in repos}
     items = []
-    for name, _, search in groups:
-        totals, found = {}, []
+    for name, _, searches in groups:
+        found, count = [], 0
         try:
-            found.extend(graphql(ITEMS, totals, "search", q=search))
+            for search in searches:
+                totals = {}
+                found.extend(graphql(ITEMS, totals, "search", q=search))
+                count += totals.get("count") or 0
         except SystemExit as error:
             if name == owner:
                 raise
@@ -438,8 +468,8 @@ def collect(owner, only=None, organisations=(), notes=(), default=False, limit=N
             continue
         items.extend(found)
         received = len(found)
-        if (totals.get("count") or 0) > received:
-            skipped.append(f"# SKIPPED search {only or name + '/*'}: only {received} of {totals['count']} open "
+        if count > received:
+            skipped.append(f"# SKIPPED search {only or name + '/*'}: only {received} of {count} open "
                            f"issues and pull requests were read, the search stops at {SEARCH_LIMIT}")
     for item in items:
         if not item:
