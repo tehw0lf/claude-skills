@@ -46,6 +46,17 @@ recognised Nx update issue (first rule) is read with `issue-context.py` (work-is
     retry), another head or another plan make it a hit again; so does a release marker, which keeps the plan
     current, so the retry is taken. A plain comment of a writer does not release: it makes the plan stale, and
     `parked` is then false because there is no `PLAN … current` line (a stale plan makes the issue a hit again: the session sends the planner, which asks the owner before it adopts a branch with such a marker)
+  - an issue that is held back: a `RUNSTOP` line (the run marker the `orchestrate-issue` session writes after a run
+    that left no write on GitHub) with attempt 3 or more, not `answered`, whose plan field is the id of the
+    `PLAN … current` line (or `-` when there is no such line): no hit, the third run in a row without result has
+    happened (after a run with a result the session writes a marker with attempt 0, which resets the count).
+    Attempts 1 and 2 are a hit (the retry). A later comment without a marker by ACCOUNT or an account with write
+    access (`answered`) or a different current plan id makes it a hit again; so does a plan named by the marker
+    that is no longer current (stale, for example after an edit of the issue text or a comment by an author whose
+    permission cannot be read). A stop after a PR exists with a
+    stop marker is decided by the `RESUME` rule (the session writes no run marker for an own PR waiting for a person
+    or for checks); an own PR whose runs left no write and no stop marker (`RESUME … unknown`) is held from the
+    third run too, and a push does not release it
   - an issue with a current plan and an own `PUSHED` or `RESUME` line whose plan field is neither `-`, nor the
     current plan id, nor the plan id it adopts: no hit. The session could only report it (the branch or PR
     is on another plan; the current plan stands, so a planner would change nothing)
@@ -54,7 +65,8 @@ recognised Nx update issue (first rule) is read with `issue-context.py` (work-is
 This is the simple test of the selection, not the whole of it. It does not look at the labeler's
 permission, the edit history, an assignee other than the account, a pull request of somebody else that
 already closes the issue; such an issue is a hit here and the session then
-reports it and spawns nothing. An own conflicting PR is a hit too, and the session gives it to the
+reports it and spawns nothing (from the third such run in a row on the same plan the run marker of the session holds it
+back, rule above). An own conflicting PR is a hit too, and the session gives it to the
 worker, which resolves a version-only conflict or stops with the marker `conflict`; the `RESUME` rule
 above then holds the PR back. An own PR that does not link the current plan is a hit too, unless it
 carries an unanswered stop marker on its head (the rule above does not compare the plan). A
@@ -348,6 +360,25 @@ def parked(lines):
     return False
 
 
+RUN_LIMIT = 3
+
+
+def held(lines):
+    """True when the output has a RUNSTOP line (6 fields) with attempt 3 or more that is not answered and whose plan
+    field is the id of the `PLAN … current` line, or `-` when there is no such line: the third run in a row of the
+    issue on this plan ended without a write on GitHub and nobody has acted since. A marker that names a plan that
+    is no longer current does not match."""
+    plan, _adopted = current_plan(lines)
+    for line in lines:
+        stop = line.split("\t")
+        if (
+            stop[0] == "RUNSTOP" and len(stop) == 6 and stop[2] == (plan or "-")
+            and stop[3].isdigit() and int(stop[3]) >= RUN_LIMIT and stop[5] == "-"
+        ):
+            return True
+    return False
+
+
 def listing(target, label, is_owner, every=False):
     """([(owner/repo, number, label names, title)], more) for the open issues of the target that carry the label, oldest
     first; `more` is True when the search holds more than the first page of 100, which the caller reads as a failed
@@ -408,7 +439,7 @@ def hit(repo, number, names, title=None):
     lines = context(repo, number)
     if WAITING_LABEL in names and waiting(repo, number, lines):
         return None
-    if parked(lines) or foreign_line(lines):
+    if parked(lines) or foreign_line(lines) or held(lines):
         return None
     state = resume_state(repo, lines)
     if state == "waiting":
