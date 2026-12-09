@@ -91,9 +91,10 @@ Output, one tab-separated line per fact, in this order:
   RUNSTOP   <comment id>  <plan comment id or ->  <attempt>  <reason>  <answered or ->
               the newest comment written by ACCOUNT whose first line is
               `<!-- work-issue:run-stopped plan=<plan comment id or -> attempt=<n> reason=<kind> -->` (written by the
-              orchestrate-issue session after a run of this issue that left no write on GitHub). answered: a later
+              orchestrate-issue session after a run of this issue that left no write on GitHub, and with attempt 0
+              after a run that did leave one, to reset the count). answered: a later
               comment by an account with admin, maintain or write permission (ACCOUNT included; a permission that
-              could not be read releases nothing) whose first line is none of the markers (plan, questions,
+              could not be read does not set it) whose first line is none of the markers (plan, questions,
               finish-stopped, finish-released, run-stopped). The marker is a marker like the others: it is no owner
               comment (PLAN stays as it is) and no answer (QUESTIONS stays as it is). Only facts: whether the marker
               still counts (same PLAN id) is for the caller to compare
@@ -495,7 +496,7 @@ def print_run_stop(repo, comments, login):
     """RUNSTOP line: the newest run marker written by `login` (anyone can comment, so only the account the agents
     act as counts). Only facts: the caller compares the plan id with PLAN and the attempt with its limit.
     answered: a later comment by an account with admin, maintain or write permission that is no marker (plan,
-    questions, finish-stopped, finish-released, run-stopped). An unreadable role releases nothing."""
+    questions, finish-stopped, finish-released, run-stopped). An unreadable role does not set it."""
     newest = None
     for comment in comments:  # oldest first: the last match is the newest
         author = (comment.get("author") or {}).get("login") or ""

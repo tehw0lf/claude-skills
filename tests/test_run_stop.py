@@ -105,6 +105,23 @@ class RunStopLineTest(unittest.TestCase):
                 lines = self.run_stop([comment(1, ACCOUNT, marker(), 1), comment(2, author, "hi", 2)])
                 self.assertEqual(lines, ["RUNSTOP\t1\t100\t1\tworker\t-"])
 
+    def test_reset_marker_replaces_the_count(self):
+        lines = self.run_stop([comment(1, ACCOUNT, marker(attempt=2), 1),
+                               comment(2, ACCOUNT, marker(attempt=0, reason="reset"), 2)])
+        self.assertEqual(lines, ["RUNSTOP\t2\t100\t0\treset\t-"])
+
+    def test_unreadable_author_leaves_it_unanswered_but_the_stale_plan_releases_the_hold(self):
+        comments = [comment(5, ACCOUNT, "<!-- work-issue:plan base=abcdef1 -->\nplan", 1),
+                    comment(6, ACCOUNT, marker("5", 3), 2)]
+        held_lines = capture(CONTEXT.print_plan_state, "o/r", {}, comments, ACCOUNT) + self.run_stop(comments)
+        self.assertTrue(HAS_WORK.held(held_lines))
+        comments.append(comment(7, "mystery", "hi", 3))
+        plan = capture(CONTEXT.print_plan_state, "o/r", {}, comments, ACCOUNT)
+        stop = self.run_stop(comments)
+        self.assertIn("stale", plan[0])
+        self.assertEqual(stop, ["RUNSTOP\t6\t5\t3\tworker\t-"])
+        self.assertFalse(HAS_WORK.held(plan + stop))
+
     def test_earlier_comment_does_not_answer(self):
         lines = self.run_stop([comment(1, "writer", "before", 1), comment(2, ACCOUNT, marker(), 2)])
         self.assertEqual(lines, ["RUNSTOP\t2\t100\t1\tworker\t-"])
@@ -162,6 +179,9 @@ class HeldTest(unittest.TestCase):
             with self.subTest(attempt=attempt):
                 self.assertEqual(self.hit(lines_for(runstop=("9", "100", attempt, "worker", "-"))), expected)
 
+    def test_reset_attempt_zero_is_a_hit(self):
+        self.assertEqual(self.hit(lines_for(runstop=("9", "100", "0", "reset", "-"))), "label")
+
     def test_answered_releases(self):
         self.assertEqual(self.hit(lines_for(runstop=("9", "100", "3", "worker", "answered"))), "label")
 
@@ -183,7 +203,8 @@ class HeldTest(unittest.TestCase):
 
 
 class AfterPrStopTest(unittest.TestCase):
-    """A stop after a PR exists is decided by the RESUME rule, as before the run marker existed."""
+    """Own PRs and pushed branches: an unanswered stop marker is decided by the RESUME rule; where the stop left no
+    marker on the PR or branch, the run marker holds the issue from the third run."""
 
     def resume(self, answered):
         head = "a" * 40
