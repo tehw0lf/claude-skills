@@ -37,10 +37,10 @@ def comment(number, author, body, kind="User"):
     }
 
 
-def resume(comments):
+def resume(comments, body=""):
     """The lines print_resume writes for one own open pull request with these comments, split into fields."""
     module = load()  # a fresh module per call: the script remembers the authors it already reported
-    pull = {"body": "", "headRefOid": HEAD, "mergeable": "MERGEABLE",
+    pull = {"body": body, "headRefOid": HEAD, "mergeable": "MERGEABLE",
             "comments": {"totalCount": len(comments), "nodes": comments}}
     module.graphql = lambda query, **variables: ({"repository": {"pullRequest": pull}}, None)
     module.role_of = lambda repo, login: ROLES[login]
@@ -62,6 +62,24 @@ class AnswerLineTest(unittest.TestCase):
         self.assertEqual(len(fields), 10)
         self.assertEqual(fields[1:3], ["#7", HEAD])
         self.assertEqual(fields[9], answered)
+
+    def test_resume_line_carries_the_facts_of_the_pull_request(self):
+        # different heads and reasons, so that a field taken from the wrong comment shows up
+        old_head, verdict_head, marker_head = "b" * 40, "c" * 40, "d" * 12
+        lines = resume(
+            [
+                comment(1, ACCOUNT, VERDICT.replace(HEAD, old_head)),
+                comment(2, ACCOUNT, STOP.replace("reason=blocking", "reason=other")),
+                comment(3, ACCOUNT, VERDICT.replace(HEAD, verdict_head)),
+                comment(4, ACCOUNT, STOP.replace(HEAD, marker_head)),
+                comment(5, ACCOUNT, "An answer."),
+            ],
+            body="Plan: https://github.com/o/r/issues/3#issuecomment-55",
+        )
+        self.assertEqual(
+            of_kind(lines, "RESUME"),
+            [["RESUME", "#7", HEAD, "55", "mergeable", verdict_head, "2", marker_head, "blocking", "answered"]],
+        )
 
     def test_trusted_comments_after_the_marker_are_printed_in_order(self):
         body = "Fix it:\tuse the  other name.\nThanks, Jürgen ANSWER\t#7"
