@@ -14,8 +14,8 @@ as for run-context.py; a bare word is an error) one issue search (`user:<login>`
 left out, oldest first) of which only the first page of 100 is read. The search index
 can lag behind a label set just before the call, so such an issue is found by the next tick; a search
 that reports itself incomplete or holds more than 1000 results is a failed check (255), and so is one
-with more results than the first page when no issue on that page is a hit. Every listed issue is read
-with `issue-context.py` (work-issue skill), and the rule per issue is:
+with more results than the first page when no issue on that page is a hit. Every listed issue that is not a
+recognised Nx update issue (first rule) is read with `issue-context.py` (work-issue skill), and the rule per issue is:
   - a recognised Nx update issue (it carries the label `nx-migrate`, compared case-insensitively, or its title,
     stripped, starts with `Update Nx` as a word, case-insensitively): no hit, and `issue-context.py` is not run
     for it. Nx updates are run with the `nx-migrate` skill or the `nx-migrator` agent, never through
@@ -137,7 +137,7 @@ def fail(message):
 def nx_issue(title, labels):
     """True for an Nx update issue: it carries the label `nx-migrate` (case-insensitive) or its stripped title
     starts with `Update Nx` as a word (case-insensitive). Kept the same in run-context.py."""
-    if any(isinstance(name, str) and name.lower() == NX_LABEL for name in labels or ()):
+    if any(isinstance(name, str) and name.casefold() == NX_LABEL for name in labels or ()):
         return True
     return isinstance(title, str) and NX_TITLE.match(title.strip()) is not None
 
