@@ -200,6 +200,14 @@ class AfterPrStopTest(unittest.TestCase):
     def test_unanswered_stop_marker_waits(self):
         self.assertIsNone(self.hit(lines_for(extra=self.resume("-"))))
 
+    def test_unknown_resume_without_stop_marker_is_held_from_the_third_run(self):
+        head = "a" * 40
+        resume = ["RESUME\t#7\t" + head + "\t100\tunknown\t-\t0\t-\t-\t-"]
+        for attempt, expected in (("2", "label"), ("3", None)):
+            with self.subTest(attempt=attempt):
+                lines = lines_for(runstop=("9", "100", attempt, "session", "-"), extra=resume)
+                self.assertEqual(self.hit(lines), expected)
+
     def test_answered_stop_marker_is_a_hit(self):
         self.assertEqual(self.hit(lines_for(extra=self.resume("answered"))), "label")
 

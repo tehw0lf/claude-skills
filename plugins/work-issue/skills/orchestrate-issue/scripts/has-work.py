@@ -50,8 +50,10 @@ recognised Nx update issue (first rule) is read with `issue-context.py` (work-is
     that left no write on GitHub) with attempt 3 or more, not `answered`, whose plan field is the id of the
     `PLAN … current` line (or `-` when there is no such line): no hit, the third run without result has happened.
     Attempts 1 and 2 are a hit (the retry). A later comment without a marker by ACCOUNT or an account with write
-    access (`answered`) or a different current plan id makes it a hit again. A stop after a PR exists writes no
-    run marker and is decided by the `RESUME` rule
+    access (`answered`) or a different current plan id makes it a hit again. A stop after a PR exists with a
+    stop marker is decided by the `RESUME` rule (the session writes no run marker for an own PR waiting for a person
+    or for checks); an own PR whose runs left no write and no stop marker (`RESUME … unknown`) is held from the
+    third run too, and a push does not release it
   - an issue with a current plan and an own `PUSHED` or `RESUME` line whose plan field is neither `-`, nor the
     current plan id, nor the plan id it adopts: no hit. The session could only report it (the branch or PR
     is on another plan; the current plan stands, so a planner would change nothing)
@@ -60,7 +62,8 @@ recognised Nx update issue (first rule) is read with `issue-context.py` (work-is
 This is the simple test of the selection, not the whole of it. It does not look at the labeler's
 permission, the edit history, an assignee other than the account, a pull request of somebody else that
 already closes the issue; such an issue is a hit here and the session then
-reports it and spawns nothing. An own conflicting PR is a hit too, and the session gives it to the
+reports it and spawns nothing (from the third such run on the same plan the run marker of the session holds it
+back, rule above). An own conflicting PR is a hit too, and the session gives it to the
 worker, which resolves a version-only conflict or stops with the marker `conflict`; the `RESUME` rule
 above then holds the PR back. An own PR that does not link the current plan is a hit too, unless it
 carries an unanswered stop marker on its head (the rule above does not compare the plan). A
