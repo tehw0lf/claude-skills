@@ -54,6 +54,14 @@ Output, one tab-separated line per fact:
               reference or when the history could not be read in full (userContentEdits(first: 100)
               plus the `renamed` events; a history longer than 100, or an issue that reports a creation
               revision the history does not hold, is # SKIPPED edits)
+  NXMIGRATE <owner/repo#n>  <label|title>
+              replaces the ISSUE line of a labelled issue that is an Nx update issue: it carries the label
+              `nx-migrate` (compared case-insensitively; reason `label`) or its title, stripped, starts with
+              `Update Nx` as a word, case-insensitively (reason `title`). Such an issue is run with the
+              `nx-migrate` skill, never through work-issue (#356), so it is not taken; the session replaces its
+              `auto-work` label. Its labeler and edit history are not read. The same rule is in has-work.py and in
+              the text of orchestrate-issue and propose-auto-work (docs/coupling.md). Only labelled issues are
+              checked: an explicit reference is printed as an ISSUE line as before and the session decides it
 Status lines start with "#":
   # SKIPPED <source>: <reason>   a source that could not be read; its lines are missing, not empty.
                                  (`issues` naming the unfiltered listing: only the check against a lagging
@@ -77,6 +85,8 @@ from datetime import datetime, timezone
 TIMEOUT = 60
 EDIT_PAGE = 100
 DEFAULT_LABEL = "auto-work"
+NX_LABEL = "nx-migrate"
+NX_TITLE = re.compile(r"update nx\b", re.IGNORECASE)
 SKIP_DIRS = {"node_modules", "dist", "build", "target", "coverage", "vendor"}
 
 
@@ -418,6 +428,22 @@ def labeler(repo, number, label):
     return actor, role, state
 
 
+def nx_issue(title, labels):
+    """True for an Nx update issue: it carries the label `nx-migrate` (case-insensitive) or its stripped title
+    starts with `Update Nx` as a word (case-insensitive). Kept the same in has-work.py."""
+    if any(isinstance(name, str) and name.casefold() == NX_LABEL for name in labels or ()):
+        return True
+    return isinstance(title, str) and NX_TITLE.match(title.strip()) is not None
+
+
+def label_names(issue):
+    """The names of the issue's own labels that can be read."""
+    labels = issue.get("labels") if isinstance(issue, dict) else None
+    if not isinstance(labels, list):
+        return []
+    return [l["name"] for l in labels if isinstance(l, dict) and isinstance(l.get("name"), str)]
+
+
 def has_label(issue, label):
     """True when the issue's own `labels` hold an object named `label`, ignoring case like GitHub's label filter."""
     labels = issue.get("labels") if isinstance(issue, dict) else None
@@ -573,14 +599,19 @@ def main():
             if "pull_request" in issue or (full.lower(), issue["number"]) in printed:
                 continue
             printed.add((full.lower(), issue["number"]))
+            names = label_names(issue)
+            if nx_issue(issue.get("title"), names):
+                reason = "label" if any(n.casefold() == NX_LABEL for n in names) else "title"
+                labelled.append((created_key(issue), full.lower(), ("NXMIGRATE", f"{full}#{issue['number']}", reason)))
+                continue
             try:
                 actor, role, edit = labeler(full, issue["number"], label)
             except Exception as error:  # last resort: an unforeseen answer must not end the run mid-output
                 skipped("labeler", f"{full}#{issue['number']}: {type(error).__name__}: {error}")
                 actor = role = edit = None
-            labelled.append((created_key(issue), full.lower(), (f"{full}#{issue['number']}", "label", actor, role, issue.get("created_at"), edit)))
+            labelled.append((created_key(issue), full.lower(), ("ISSUE", f"{full}#{issue['number']}", "label", actor, role, issue.get("created_at"), edit)))
     for _key, _repo, fields in sorted(labelled, key=lambda row: (row[0][0], row[0][1], row[1], row[0][2])):
-        emit("ISSUE", *fields)
+        emit(*fields)
 
 
 if __name__ == "__main__":

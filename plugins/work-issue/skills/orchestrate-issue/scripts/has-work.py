@@ -14,8 +14,14 @@ as for run-context.py; a bare word is an error) one issue search (`user:<login>`
 left out, oldest first) of which only the first page of 100 is read. The search index
 can lag behind a label set just before the call, so such an issue is found by the next tick; a search
 that reports itself incomplete or holds more than 1000 results is a failed check (255), and so is one
-with more results than the first page when no issue on that page is a hit. Every listed issue is read
-with `issue-context.py` (work-issue skill), and the rule per issue is:
+with more results than the first page when no issue on that page is a hit. Every listed issue that is not a
+recognised Nx update issue (first rule) is read with `issue-context.py` (work-issue skill), and the rule per issue is:
+  - a recognised Nx update issue (it carries the label `nx-migrate`, compared case-insensitively, or its title,
+    stripped, starts with `Update Nx` as a word, case-insensitively): no hit, and `issue-context.py` is not run
+    for it. Nx updates are run with the `nx-migrate` skill or the `nx-migrator` agent, never through
+    work-issue (the decision recorded in #356); the `orchestrate-issue` session replaces a mistaken `auto-work`
+    on such an issue, this script stays read-only. The same rule is in run-context.py and in the text of
+    `orchestrate-issue` and `propose-auto-work` (docs/coupling.md)
   - an issue with `needs-decision`: no hit while its newest `QUESTIONS` line is `open`, i.e. it waits
     for the owner. The planner removes the label only after it has read the answer, so a label-only
     test would skip an answered issue for good. The session does not read the label either: it decides
@@ -111,6 +117,8 @@ TIMEOUT = 60
 CONTEXT_TIMEOUT = 600  # issue-context.py makes one 60-second role lookup per distinct commenter
 SEARCH_LIMIT = 1000  # the search API returns at most this many results
 DEFAULT_LABEL = "auto-work"
+NX_LABEL = "nx-migrate"
+NX_TITLE = re.compile(r"update nx\b", re.IGNORECASE)
 WAITING_LABEL = "needs-decision"
 UNREADABLE = {"account", "plan"}  # always fail; "comments" fails only without a QUESTIONS line
 ISSUE_CONTEXT = os.path.join(
@@ -124,6 +132,14 @@ class Failure(Exception):
 
 def fail(message):
     raise Failure(message)
+
+
+def nx_issue(title, labels):
+    """True for an Nx update issue: it carries the label `nx-migrate` (case-insensitive) or its stripped title
+    starts with `Update Nx` as a word (case-insensitive). Kept the same in run-context.py."""
+    if any(isinstance(name, str) and name.casefold() == NX_LABEL for name in labels or ()):
+        return True
+    return isinstance(title, str) and NX_TITLE.match(title.strip()) is not None
 
 
 def run(command, cwd=None, timeout=TIMEOUT):
@@ -333,13 +349,13 @@ def parked(lines):
 
 
 def listing(target, label, is_owner, every=False):
-    """([(owner/repo, number, label names)], more) for the open issues of the target that carry the label, oldest
+    """([(owner/repo, number, label names, title)], more) for the open issues of the target that carry the label, oldest
     first; `more` is True when the search holds more than the first page of 100, which the caller reads as a failed
     check unless one of the page is a hit. With `every` all pages of the search are read and `more` is False."""
     if not is_owner:
         out = run([
             "gh", "issue", "list", "-R", target, "--label", label, "--state", "open",
-            "--limit", "1000", "--json", "number,labels",
+            "--limit", "1000", "--json", "number,labels,title",
         ])
         try:
             issues = json.loads(out)
@@ -348,7 +364,7 @@ def listing(target, label, is_owner, every=False):
         if not isinstance(issues, list):
             fail(f"gh issue list for {target} did not return a list")
         return [
-            (target, issue["number"], {entry["name"] for entry in issue["labels"]})
+            (target, issue["number"], {entry["name"] for entry in issue["labels"]}, issue.get("title"))
             for issue in sorted(issues, key=lambda item: item["number"])
         ], False
     login = run(["gh", "api", f"users/{target}", "-q", ".login"]).strip()
@@ -376,7 +392,7 @@ def listing(target, label, is_owner, every=False):
             match = re.search(r"/repos/([\w.-]+/[\w.-]+)$", item.get("repository_url") or "")
             if not match or not isinstance(item.get("number"), int):
                 fail(f"the search for {target} returned an entry without repository or number")
-            found.append((match.group(1), item["number"], {entry["name"] for entry in item["labels"]}))
+            found.append((match.group(1), item["number"], {entry["name"] for entry in item["labels"]}, item.get("title")))
         if not every or len(found) >= total:
             break
         if not page["items"]:
@@ -385,8 +401,10 @@ def listing(target, label, is_owner, every=False):
     return found, not every and total > len(found)
 
 
-def hit(repo, number, names):
-    """The kind of hit for the issue, or None when it waits."""
+def hit(repo, number, names, title=None):
+    """The kind of hit for the issue, or None when it waits or is an Nx update issue."""
+    if nx_issue(title, names):
+        return None
     lines = context(repo, number)
     if WAITING_LABEL in names and waiting(repo, number, lines):
         return None
@@ -401,8 +419,8 @@ def hit(repo, number, names):
 def first_hit(label, targets, owners):
     for target, is_owner in [(t, False) for t in targets] + [(o, True) for o in owners]:
         found, more = listing(target, label, is_owner)
-        for repo, number, names in found:
-            kind = hit(repo, number, names)
+        for repo, number, names, title in found:
+            kind = hit(repo, number, names, title)
             if kind:
                 print(f"WORK\t{repo}#{number}\t{kind}")
                 sys.exit(0)
@@ -433,11 +451,11 @@ def every_hit(label, targets, owners):
                 continue
         else:
             found, _ = listing(target, label, True, every=True)  # a failed search belongs to no repository: 255
-        for repo, number, names in found:
+        for repo, number, names, title in found:
             if repo.lower() in decided:
                 continue
             try:
-                kind = hit(repo, number, names)
+                kind = hit(repo, number, names, title)
             except Failure as failure:
                 error(repo, failure)
                 continue
