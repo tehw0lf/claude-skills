@@ -34,7 +34,7 @@ Output, one tab-separated line per fact, in this order:
               the newest question comment written by ACCOUNT: its first line is
               `<!-- work-issue:questions -->`. answered: a later comment by an account with admin, maintain or
               write permission (ACCOUNT included); an edit of the issue text is not an answer, the script
-              cannot tell who made it. Comments whose first line is any of the markers (plan, questions, finish-stopped, finish-released) never count as answers or
+              cannot tell who made it. Comments whose first line is any of the markers (plan, questions, finish-stopped, finish-released, run-stopped) never count as answers or
               as owner comments, whoever wrote them: ACCOUNT is usually the owner's own login
   PLAN      <comment id>  <createdAt>  <base sha>  <current|stale>  <reason or ->  <adopted plan comment id or ->
               the newest plan comment written by ACCOUNT: its first line is
@@ -88,6 +88,15 @@ Output, one tab-separated line per fact, in this order:
               (PLAN stays as it is) and no answer. A plain comment of a writer does not set answered; it makes the
               PLAN stale (owner-comment). Only facts: whether the marker still counts (same
               PUSHED head, same PLAN id) is for the caller to compare
+  RUNSTOP   <comment id>  <plan comment id or ->  <attempt>  <reason>  <answered or ->
+              the newest comment written by ACCOUNT whose first line is
+              `<!-- work-issue:run-stopped plan=<plan comment id or -> attempt=<n> reason=<kind> -->` (written by the
+              orchestrate-issue session after a run of this issue that left no write on GitHub). answered: a later
+              comment by an account with admin, maintain or write permission (ACCOUNT included; a permission that
+              could not be read releases nothing) whose first line is none of the markers (plan, questions,
+              finish-stopped, finish-released, run-stopped). The marker is a marker like the others: it is no owner
+              comment (PLAN stays as it is) and no answer (QUESTIONS stays as it is). Only facts: whether the marker
+              still counts (same PLAN id) is for the caller to compare
   MANIFEST  <path>  <version or ->
               package.json, pyproject.toml, Cargo.toml in the current directory and one or two levels
               below it; node_modules, dist, build, target, coverage, vendor and hidden directories
@@ -266,6 +275,7 @@ FINISH_MARKER = re.compile(
 RELEASE_MARKER = re.compile(
     r"<!--\s*work-issue:finish-released\s+branch=(\S+)\s+head=([0-9a-f]{7,40})\s+plan=(\d+)\s*-->"
 )
+RUN_MARKER = re.compile(r"<!--\s*work-issue:run-stopped\s+plan=(\d+|-)\s+attempt=(\d+)\s+reason=([a-z-]+)\s*-->")
 TRUSTED_ROLES = {"admin", "maintain", "write"}
 BUILTIN_ROLES = {"admin", "maintain", "write", "triage", "read", "none"}
 _roles = {}
@@ -350,6 +360,7 @@ def print_plan_state(repo, issue, comments, login):
             or QUESTIONS_MARKER.fullmatch(first)
             or FINISH_MARKER.fullmatch(first)
             or RELEASE_MARKER.fullmatch(first)
+            or RUN_MARKER.fullmatch(first)
         )
 
     def comments_after(since):
@@ -478,6 +489,42 @@ def print_finish_stops(repo, comments, login):
                 answered = True
                 break
         emit("FINISHSTOP", branch, head, plan, attempt, reason, "answered" if answered else None)
+
+
+def print_run_stop(repo, comments, login):
+    """RUNSTOP line: the newest run marker written by `login` (anyone can comment, so only the account the agents
+    act as counts). Only facts: the caller compares the plan id with PLAN and the attempt with its limit.
+    answered: a later comment by an account with admin, maintain or write permission that is no marker (plan,
+    questions, finish-stopped, finish-released, run-stopped). An unreadable role releases nothing."""
+    newest = None
+    for comment in comments:  # oldest first: the last match is the newest
+        author = (comment.get("author") or {}).get("login") or ""
+        if author.lower() != login.lower():
+            continue
+        first = (comment.get("body") or "").lstrip().split("\n", 1)[0].strip()
+        marker = RUN_MARKER.fullmatch(first)
+        if marker:
+            newest = (comment, marker.groups())
+    if not newest:
+        return
+    comment, (plan, attempt, reason) = newest
+    answered = False
+    for later in comments:
+        first = (later.get("body") or "").lstrip().split("\n", 1)[0].strip()
+        if (
+            (later.get("createdAt") or "") > (comment.get("createdAt") or "")
+            and not (
+                PLAN_MARKER.fullmatch(first)
+                or QUESTIONS_MARKER.fullmatch(first)
+                or FINISH_MARKER.fullmatch(first)
+                or RELEASE_MARKER.fullmatch(first)
+                or RUN_MARKER.fullmatch(first)
+            )
+            and is_trusted(repo, later, login) is True
+        ):
+            answered = True
+            break
+    emit("RUNSTOP", comment["databaseId"], plan, attempt, reason, "answered" if answered else None)
 
 
 def print_comments(repo, comments, account):
@@ -792,6 +839,7 @@ def main():
     print_branches(repo, owner, (repository.get("defaultBranchRef") or {}).get("name"), number)
     if account:
         print_finish_stops(repo, [c for c in comments["nodes"] if c], account)
+        print_run_stop(repo, [c for c in comments["nodes"] if c], account)
     print_manifests()
     print_worktree()
 
