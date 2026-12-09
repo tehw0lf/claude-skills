@@ -122,6 +122,26 @@ class RunStopLineTest(unittest.TestCase):
         self.assertEqual(stop, ["RUNSTOP\t6\t5\t3\tworker\t-"])
         self.assertFalse(HAS_WORK.held(plan + stop))
 
+    def test_plan_dash_marker_is_over_once_a_plan_follows_also_when_it_turns_stale(self):
+        comments = [comment(5, ACCOUNT, marker("-", 3), 1)]
+        self.assertTrue(HAS_WORK.held(self.run_stop(comments)))
+        comments.append(comment(6, ACCOUNT, "<!-- work-issue:plan base=abcdef1 -->\nplan", 2))
+        self.assertEqual(self.run_stop(comments), [])
+        edited = {"lastEditedAt": "2026-12-01T10:03:00Z"}
+        plan = capture(CONTEXT.print_plan_state, "o/r", edited, comments, ACCOUNT)
+        self.assertIn("stale", plan[0])
+        self.assertFalse(HAS_WORK.held(plan + self.run_stop(comments)))
+
+    def test_plan_dash_marker_after_a_plan_still_counts(self):
+        lines = self.run_stop([comment(5, ACCOUNT, "<!-- work-issue:plan base=abcdef1 -->\nplan", 1),
+                               comment(6, ACCOUNT, marker("-", 2), 2)])
+        self.assertEqual(lines, ["RUNSTOP\t6\t-\t2\tworker\t-"])
+
+    def test_plan_of_somebody_else_does_not_end_a_plan_dash_marker(self):
+        lines = self.run_stop([comment(5, ACCOUNT, marker("-", 2), 1),
+                               comment(6, "reader", "<!-- work-issue:plan base=abcdef1 -->\nplan", 2)])
+        self.assertEqual(lines, ["RUNSTOP\t5\t-\t2\tworker\t-"])
+
     def test_earlier_comment_does_not_answer(self):
         lines = self.run_stop([comment(1, "writer", "before", 1), comment(2, ACCOUNT, marker(), 2)])
         self.assertEqual(lines, ["RUNSTOP\t2\t100\t1\tworker\t-"])

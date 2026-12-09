@@ -60,6 +60,12 @@ Output, one tab-separated line per fact, in this order:
               ACCOUNT whose first line is `<!-- work-issue:stopped head=<sha> reason=<kind> -->` (written by
               issue-worker when it stops after the PR exists). answered: a comment after that marker by an
               account with admin, maintain or write permission that is neither a verdict nor a marker
+  ANSWER    <#n>  <comment id>  <author>  <createdAt>  <body as one JSON string>
+              one line per comment that makes the RESUME line above it say answered (those of the same pull
+              request, in the order of its comments, oldest first); none when there is no stop marker or no
+              such comment. The one place where the output without --comments carries the text of a comment,
+              and only of ACCOUNT or of an account with admin, maintain or write permission. The body is
+              encoded as for COMMENT
   REF       <#n>  <issue|pr>  <open|closed|merged>  <title>
               an issue or pull request of the same repository that the issue's body or the comments of
               trusted accounts mention as #n outside code spans, in order of first mention. The title is `-`
@@ -92,7 +98,8 @@ Output, one tab-separated line per fact, in this order:
               the newest comment written by ACCOUNT whose first line is
               `<!-- work-issue:run-stopped plan=<plan comment id or -> attempt=<n> reason=<kind> -->` (written by the
               orchestrate-issue session after a run of this issue that left no write on GitHub, and with attempt 0
-              after a run that did leave one, to reset the count). answered: a later
+              after a run that did leave one, to reset the count). No line when that marker says `plan=-` and
+              ACCOUNT posted a plan after it, current or stale by now: that plan ended the count. answered: a later
               comment by an account with admin, maintain or write permission (ACCOUNT included; a permission that
               could not be read does not set it) whose first line is none of the markers (plan, questions,
               finish-stopped, finish-released, run-stopped). The marker is a marker like the others: it is no owner
@@ -397,9 +404,11 @@ CODE = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
 
 def print_resume(repo, owner, name, number, pulls, login, plan_id, adopted_id=None):
     """RESUME lines: one per open pull request that closes the issue and that this account wrote in this
-    repository (not a fork). Whether it is the account's own work on the current plan is for the caller to
-    compare; the lines only carry the facts. Anyone can comment on a PR, so verdicts and stop markers count
-    only from `login`, and only comments without a marker by an account with admin, maintain or write permission count as an answer."""
+    repository (not a fork), each followed by one ANSWER line per comment that makes it say answered.
+    Whether it is the account's own work on the current plan is for the caller to compare; the lines only
+    carry the facts. Anyone can comment on a PR, so verdicts and stop markers count only from `login`, and
+    only comments without a marker by an account with admin, maintain or write permission count as an
+    answer. The body of an ANSWER line is one ASCII-escaped JSON string, as in print_comments."""
     candidates = [
         (number, node)
         for number, (relation, node) in sorted(pulls.items())
@@ -441,7 +450,7 @@ def print_resume(repo, owner, name, number, pulls, login, plan_id, adopted_id=No
                 marker = STOP_MARKER.fullmatch(first)
                 if marker:
                     stop = (comment.get("createdAt") or "", marker.group(1), marker.group(2))
-        answered = False
+        answers = []  # the comments after the newest stop marker that count as an answer, oldest first
         if stop:
             for comment in nodes:
                 body = (comment.get("body") or "").lstrip()
@@ -452,11 +461,16 @@ def print_resume(repo, owner, name, number, pulls, login, plan_id, adopted_id=No
                     and not STOP_MARKER.fullmatch(first)
                     and is_trusted(repo, comment, login) is True
                 ):
-                    answered = True
+                    answers.append(comment)
         emit(
             "RESUME", f"#{pull_number}", pull["headRefOid"], plan, (pull.get("mergeable") or "UNKNOWN").lower(),
-            verdict_head, verdicts, stop[1] if stop else None, stop[2] if stop else None, "answered" if answered else None,
+            verdict_head, verdicts, stop[1] if stop else None, stop[2] if stop else None, "answered" if answers else None,
         )
+        for comment in answers:
+            print("\t".join([
+                "ANSWER", f"#{pull_number}", str(comment["databaseId"]), clean(comment["author"]["login"]),
+                clean(comment.get("createdAt")), json.dumps(comment.get("body") or "", ensure_ascii=True),
+            ]))
 
 
 def print_finish_stops(repo, comments, login):
@@ -496,7 +510,9 @@ def print_run_stop(repo, comments, login):
     """RUNSTOP line: the newest run marker written by `login` (anyone can comment, so only the account the agents
     act as counts). Only facts: the caller compares the plan id with PLAN and the attempt with its limit.
     answered: a later comment by an account with admin, maintain or write permission that is no marker (plan,
-    questions, finish-stopped, finish-released, run-stopped). An unreadable role does not set it."""
+    questions, finish-stopped, finish-released, run-stopped). An unreadable role does not set it.
+    No line for a marker with plan `-` once `login` posted a plan after it: the plan is the result that ends the
+    count, and without this the marker would match again as soon as that plan turns stale."""
     newest = None
     for comment in comments:  # oldest first: the last match is the newest
         author = (comment.get("author") or {}).get("login") or ""
@@ -509,6 +525,16 @@ def print_run_stop(repo, comments, login):
     if not newest:
         return
     comment, (plan, attempt, reason) = newest
+    if plan == "-":
+        for later in comments:
+            author = (later.get("author") or {}).get("login") or ""
+            first = (later.get("body") or "").lstrip().split("\n", 1)[0].strip()
+            if (
+                author.lower() == login.lower()
+                and (later.get("createdAt") or "") > (comment.get("createdAt") or "")
+                and PLAN_MARKER.fullmatch(first)
+            ):
+                return
     answered = False
     for later in comments:
         first = (later.get("body") or "").lstrip().split("\n", 1)[0].strip()
