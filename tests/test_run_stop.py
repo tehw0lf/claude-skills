@@ -208,6 +208,13 @@ class AfterPrStopTest(unittest.TestCase):
                 lines = lines_for(runstop=("9", "100", attempt, "session", "-"), extra=resume)
                 self.assertEqual(self.hit(lines), expected)
 
+    def test_pushed_branch_without_finish_marker_is_held_from_the_third_run(self):
+        pushed = ["PUSHED\tfeat/1-x\t" + "b" * 40 + "\t1\t100"]
+        for attempt, expected in (("2", "label"), ("3", None)):
+            with self.subTest(attempt=attempt):
+                lines = lines_for(runstop=("9", "100", attempt, "worker", "-"), extra=pushed)
+                self.assertEqual(self.hit(lines), expected)
+
     def test_answered_stop_marker_is_a_hit(self):
         self.assertEqual(self.hit(lines_for(extra=self.resume("answered"))), "label")
 
