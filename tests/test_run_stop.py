@@ -1,5 +1,5 @@
-"""Tests of the run marker (`work-issue:run-stopped`): the RUNSTOP line of issue-context.py and the held rule of
-has-work.py (the third run without result holds an issue back).
+"""Tests of the run marker (`work-issue:run-stopped`): the RUNSTOP line and the --comments filter of issue-context.py
+and the held rule of has-work.py (the third run without result holds an issue back).
 
 No network and no `gh`: both scripts are loaded by path (their names have hyphens), `role_of` and `context()` are
 stubbed. Run from the repository root: python3 -m unittest discover -s tests

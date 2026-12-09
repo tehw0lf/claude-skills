@@ -111,7 +111,8 @@ Output, one tab-separated line per fact, in this order:
               are skipped
   WORKTREE  <clean|dirty>  <current branch or (detached)>
   COMMENT   <comment id>  <author>  <createdAt>  <body as one JSON string>      (--comments only)
-              one line per comment of ACCOUNT or of an account with admin, maintain or write permission.
+              one line per comment of ACCOUNT or of an account with admin, maintain or write permission,
+              except the run markers of ACCOUNT (see RUNSTOP): they get no line and are not counted as OMITTED.
               The body is a JSON string with every non-ASCII character escaped: it cannot start a line
               of its own or pass for a line kind
   OMITTED   <n>                                                                  (--comments only)
