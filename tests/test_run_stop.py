@@ -147,6 +147,31 @@ class RunStopLineTest(unittest.TestCase):
         self.assertEqual(lines, ["RUNSTOP\t2\t100\t1\tworker\t-"])
 
 
+class CommentsTest(unittest.TestCase):
+    def setUp(self):
+        CONTEXT._roles.clear()
+        CONTEXT._unreadable.clear()
+        self._orig = CONTEXT.role_of
+        CONTEXT.role_of = fake_role
+        self.addCleanup(setattr, CONTEXT, "role_of", self._orig)
+
+    def printed(self, comments):
+        lines = capture(CONTEXT.print_comments, "o/r", {"nodes": comments}, ACCOUNT)
+        return [line.split("\t")[1] for line in lines[:-1]], lines[-1]
+
+    def test_run_marker_does_not_displace_the_answer_or_the_closed_comment(self):
+        for body in ("1B", "<!-- work-issue:closed -->\nclosed"):
+            with self.subTest(body=body.split("\n")[0]):
+                ids, omitted = self.printed([comment(1, ACCOUNT, "<!-- work-issue:questions -->\nq", 1),
+                                             comment(2, ACCOUNT, body, 2), comment(3, ACCOUNT, marker(), 3)])
+                self.assertEqual(ids, ["1", "2"])
+                self.assertEqual(omitted, "OMITTED\t0")
+
+    def test_marker_text_of_another_writer_is_printed(self):
+        ids, _ = self.printed([comment(1, "writer", marker(), 1)])
+        self.assertEqual(ids, ["1"])
+
+
 class PlanStateTest(unittest.TestCase):
     def setUp(self):
         CONTEXT._roles.clear()

@@ -10,7 +10,7 @@ GitHub, and the CHECKOUT line says whether the current directory is a checkout o
 `repo` scope. Does not print the issue's text: read the body with
 `gh issue view <n> --json body -q .body` (without --json, gh prints the body only to a terminal), and
 the comments with `--comments`. Do not read the comments with `gh issue view --json comments`: it returns
-every comment, also those of accounts without write access, which `--comments` leaves out.
+every comment, also those of accounts without write access, which `--comments` leaves out. It also leaves out the run markers of ACCOUNT (see RUNSTOP).
 
 --comments prints only the comments facts below (no other line, the status lines excepted) and exits.
 
@@ -556,11 +556,16 @@ def print_run_stop(repo, comments, login):
 
 def print_comments(repo, comments, account):
     """COMMENT lines for the comments of accounts that are trusted (see is_trusted) and one OMITTED line
-    with the number of the others. A body is one JSON string (ASCII-escaped): a raw tab, newline or
+    with the number of the others. Run markers of `account` are left out and not counted: planner rules take
+    the newest trusted comment as the owner's answer, and a run marker posted after the answer would take its
+    place. A body is one JSON string (ASCII-escaped): a raw tab, newline or
     separator in somebody's text cannot start a line of its own or pass for a line kind."""
     omitted = 0
     for comment in comments["nodes"]:
         login = (comment.get("author") or {}).get("login")
+        first = (comment.get("body") or "").lstrip().split("\n", 1)[0].strip()
+        if account and (login or "").lower() == account.lower() and RUN_MARKER.fullmatch(first):
+            continue
         if is_trusted(repo, comment, account) is True:
             print("\t".join([
                 "COMMENT", str(comment["databaseId"]), clean(login), clean(comment.get("createdAt")),
