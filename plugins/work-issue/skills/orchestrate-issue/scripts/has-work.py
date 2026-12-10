@@ -54,10 +54,10 @@ recognised Nx update issue (first rule) is read with `issue-context.py` (work-is
     happened (after a run with a result the session writes a marker with attempt 0, which resets the count).
     Attempts 1 and 2 are a hit (the retry). A later comment without a marker by ACCOUNT or an account with write
     access (`answered`) or a different current plan id makes it a hit again; so does a plan named by the marker
-    that is no longer current (stale, for example after an edit of the issue text). A plan that is stale only
-    because the role of a later commenter cannot be read (`unknown-commenter` with `# SKIPPED permission`, and no
-    questions newer than the plan) still counts as current here (`counted_plan`), so such a comment does not
-    release the hold. A stop after a PR exists with a
+    that is no longer current (stale, for example after an edit of the issue text). A plan that is stale because
+    the role of a later commenter cannot be read (`unknown-commenter` with `# SKIPPED permission`, and no
+    questions newer than the plan) does not release a hold, whether the marker names that plan or `-`
+    (`counted_plan`). A stop after a PR exists with a
     stop marker is decided by the `RESUME` rule (the session writes no run marker for an own PR waiting for a person
     or for checks); an own PR whose runs left no write and no stop marker (`RESUME … unknown`) is held from the
     third run too, and a push does not release it
@@ -371,17 +371,25 @@ RUN_LIMIT = 3
 
 def counted_plan(lines):
     """The id of the plan a count of runs without result belongs to, or `-`: the plan of the `PLAN … current` line.
-    In an output with `# SKIPPED permission`, also a plan that is `stale unknown-commenter`, because the failed role
-    lookup alone made it stale, unless the output has questions newer than the plan (issue-context.py names
-    unknown-commenter first, so such a plan is stale either way). The hold below and run-marker.py both use this, so
-    the marker that is written is one the hold finds again while the lookup keeps failing."""
+
+    A plan that is `stale unknown-commenter` in an output with `# SKIPPED permission` may be either: current (the
+    commenter has no write access) or stale by that comment (the commenter is a writer, `owner-comment` with a
+    working lookup, and the count is on `-`). The count then follows the marker that is there: `-` when the RUNSTOP
+    line says `-` (issue-context.py prints such a line next to a plan only when the marker came after the plan),
+    else the plan id. So neither a hold nor a count is lost because a lookup failed. With questions newer than the
+    plan it is `-`: issue-context.py names unknown-commenter first, so such a plan is stale either way.
+
+    The hold below and run-marker.py both use this, so the marker that is written is one the hold finds again while
+    the lookup keeps failing."""
     current = current_plan(lines)[0]
     if current:
         return current
     if not any(line.startswith("# SKIPPED permission:") for line in lines):
         return "-"
     found = {fields[0]: fields for fields in (line.split("\t") for line in lines)}
-    plan, questions = found.get("PLAN"), found.get("QUESTIONS")
+    plan, questions, stop = found.get("PLAN"), found.get("QUESTIONS"), found.get("RUNSTOP")
+    if stop and len(stop) == 6 and stop[2] == "-":
+        return "-"
     if plan and len(plan) == 7 and plan[4:6] == ["stale", "unknown-commenter"]:
         if not (questions and len(questions) == 4 and questions[2] > plan[2]):
             return plan[1]

@@ -6,6 +6,7 @@ run it as a program. Run from the repository root:
 python3 -m unittest discover -s tests
 """
 import importlib.util
+import itertools
 import subprocess
 import sys
 import tempfile
@@ -290,6 +291,35 @@ class SkippedPermissionTest(unittest.TestCase):
         }.items():
             with self.subTest(name):
                 self.assertFalse(held(read))
+
+    def test_writer_whose_lookup_fails_neither_releases_the_hold_nor_restarts_the_count(self):
+        # with a working lookup the plan is stale by the writer's comment, so the markers say plan=-
+        held = RUN_MARKER.has_work.held
+        self.assertTrue(held(out(UNKNOWN, run_stop(3, plan_id="-"), NO_ROLE)))
+        read = out(UNKNOWN, run_stop(2, plan_id="-"), NO_ROLE)
+        self.assertEqual(ran(read, list(read), "planner"), ("MARK", "-", "3", "planner", "hold"))
+
+    def spawns(self, working, pattern):
+        """How many ticks start a run that leaves nothing, over a pattern of failed (True) and working lookups.
+        Each marker is fed back; `working` is the PLAN line a working lookup prints."""
+        stop, count = [], 0
+        for failed in pattern:
+            read = out(UNKNOWN, *stop, NO_ROLE) if failed else out(working, *stop)
+            if RUN_MARKER.has_work.held(read):
+                continue
+            marked = ran(read, list(read), "planner")
+            self.assertEqual(marked[0], "MARK")
+            stop, count = [run_stop(int(marked[2]), plan_id=marked[1])], count + 1
+        return count
+
+    def test_the_hold_engages_whichever_lookups_fail(self):
+        stale = plan(state="stale", reason="owner-comment")
+        # a commenter without write access: the plan is current, three runs and then held.
+        # a writer: at most one release, when a lookup works again after a count that was built without it
+        for name, working, most in (("not a writer", plan(), 3), ("writer", stale, 6)):
+            with self.subTest(name):
+                worst = max(self.spawns(working, pattern) for pattern in itertools.product((True, False), repeat=10))
+                self.assertEqual(worst, most)
 
     def test_reset_under_a_failed_lookup_names_the_plan(self):
         after = out(UNKNOWN, run_stop(2), pushed(), NO_ROLE)

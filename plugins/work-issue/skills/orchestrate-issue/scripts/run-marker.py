@@ -47,8 +47,9 @@ that a failed lookup could have changed too:
     answered one (only `answered` goes back to `-`), while the read before or after the run has the line.
 The RUNSTOP line's answered field also comes from a role lookup and is taken as it is (#473).
 The plan a MARK or RESET names, and the count it continues, is counted_plan() of has-work.py: in a read with the
-line, a plan that is `stale unknown-commenter` counts as current. The hold of has-work.py uses the same function, so
-an issue is still held at the limit while a lookup keeps failing.
+line, a plan that is `stale unknown-commenter` counts as current, unless the RUNSTOP line says `-` (the commenter
+may be a writer), which then stays. The hold of has-work.py uses the same function, so an issue is still held at the
+limit while a lookup keeps failing.
 
 The attempt of a MARK is the RUNSTOP line's attempt plus 1 when that line names that plan (`-` without
 one) and is not answered, else 1. A RESET needs such a RUNSTOP line with attempt 1 or more and an open issue.

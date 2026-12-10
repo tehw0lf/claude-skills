@@ -83,7 +83,7 @@ Conventions to keep when editing or adding a skill. Only the first is found in e
 - `orchestrate-issue`: `has-work.py`, `dispatch.py`, `run-context.py`, `run-marker.py` (loads `has-work.py`) and the units in `scheduling.md`, which rely on `issue-context.py` lines and on GitHub endpoints; `propose-auto-work`, which reads `issue-context.py` and `run-context.py` lines and applies the labeler rule of `orchestrate-issue`.
 - `inbox`: `collect.py` (its row columns, including `assignees` and `closing`; the `--owner --contributed` mode and the query names in its errors, with `tests/test_collect.py` and `tests/fixtures/collect/`), its SessionStart hook and the optional hand-off of step 4 to `work-issue:propose-auto-work`.
 - `tests/test_run_stop.py`: the `RUNSTOP` line and the `--comments` filter (`COMMENT` and `OMITTED` lines) of `issue-context.py` and `held()` of `has-work.py` with `hit()`.
-- `tests/test_run_marker.py`: `decide()`, the arguments and output lines of `run-marker.py`, and the `issue-context.py` line formats it reads.
+- `tests/test_run_marker.py`: `decide()`, the arguments and output lines of `run-marker.py`, `held()` of `has-work.py`, and the `issue-context.py` line formats it reads.
 - `tests/test_nx_issue.py`: `nx_issue()` of `has-work.py` and `run-context.py`, `hit()` of `has-work.py` and `main()` with the stubbed functions of `run-context.py`, and the `NXMIGRATE` line.
 - `tests/test_issue_context_resume.py`: `print_resume` of `issue-context.py`, the `PULL_QUERY` fields, the stubbed `graphql` and `role_of`, and the `RESUME` and `ANSWER` lines.
 - Byte-identical copies in `nx-migrate` and `work-issue`: `check-install-config.py`, `merge-facts.py` (the `cmp` lines are in `docs/commands.md`).
