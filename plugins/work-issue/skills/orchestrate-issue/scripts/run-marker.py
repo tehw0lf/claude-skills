@@ -47,9 +47,11 @@ that a failed lookup could have changed too:
     answered one (only `answered` goes back to `-`), while the read before or after the run has the line.
 The RUNSTOP line's answered field also comes from a role lookup, and a comment whose author's role cannot be read
 never sets it. So while the lookup fails, a writer's release is not seen: the count of the marker continues (attempt
-plus 1, `hold` at the limit), and the new marker uses that release up, because it is newer than the comment. This is
-intended: nobody who cannot be shown to be a writer releases a count. A comment of the account the agents act as
-needs no lookup and always releases.
+plus 1, `hold` at the limit). A new marker with plan `-` then uses that release up, because it is newer than the
+comment. A new marker that names a plan is dropped once the lookup works again, because the writer's comment makes
+that plan stale (see counted_plan() in has-work.py). Not releasing is intended: nobody who cannot be shown to be a
+writer releases a count. A comment without a marker by the account the agents act as needs no lookup and always
+releases.
 The plan a MARK or RESET names, and the count it continues, is counted_plan() of has-work.py: in a read with the
 line, a plan that is `stale unknown-commenter` counts as current, unless the RUNSTOP line says `-` (the commenter
 may be a writer), which then stays, or the read has questions newer than the plan (then `-`). The hold of
