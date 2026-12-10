@@ -26,13 +26,24 @@ RUN_CONTEXT = load("run_context_under_test", "run-context.py")
 
 RECOGNISED = [
     ("Update Nx to 22.1.0", []),
-    ("update nx", []),
     ("  UPDATE NX to 21", []),
+    ("Update nx to 22", []),
+    ("Update Nx to latest", []),
+    ("chore(deps): update nx to 22", []),
+    ("Update  Nx to v22.1", []),
     ("anything", ["NX-Migrate"]),
     ("anything", ["auto-work", "nx-migrate"]),
 ]
 NOT_RECOGNISED = [
     ("Update Nxtools", []),
+    ("update nx", []),
+    ("Update Nx", []),
+    ("Update nx.json targetDefaults", []),
+    ("Update Nx Cloud access token", []),
+    ("Update nx-cloud", []),
+    ("Update nx/workspace", []),
+    ("Update nx to latest-version-x", []),
+    ("Update nx packages", []),
     ("Bump nx to 22", []),
     ("Update the Nx docs", []),
     ("", []),

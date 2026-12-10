@@ -17,7 +17,9 @@ that reports itself incomplete or holds more than 1000 results is a failed check
 with more results than the first page when no issue on that page is a hit. Every listed issue that is not a
 recognised Nx update issue (first rule) is read with `issue-context.py` (work-issue skill), and the rule per issue is:
   - a recognised Nx update issue (it carries the label `nx-migrate`, compared case-insensitively, or its title,
-    stripped, starts with `Update Nx` as a word, case-insensitively): no hit, and `issue-context.py` is not run
+    stripped, contains `update` (not preceded by a letter, digit or `_`), whitespace, `nx`, whitespace, `to`,
+    whitespace and then either a digit, optionally after a `v`, or `latest` not followed by a letter, digit, `_`
+    or `-`, case-insensitively): no hit, and `issue-context.py` is not run
     for it. Nx updates are run with the `nx-migrate` skill or the `nx-migrator` agent, never through
     work-issue (the decision recorded in #356); the `orchestrate-issue` session replaces a mistaken `auto-work`
     on such an issue, this script stays read-only. The same rule is in run-context.py and in the text of
@@ -130,7 +132,7 @@ CONTEXT_TIMEOUT = 600  # issue-context.py makes one 60-second role lookup per di
 SEARCH_LIMIT = 1000  # the search API returns at most this many results
 DEFAULT_LABEL = "auto-work"
 NX_LABEL = "nx-migrate"
-NX_TITLE = re.compile(r"update nx\b", re.IGNORECASE)
+NX_TITLE = re.compile(r"\bupdate\s+nx\s+to\s+(latest(?![\w-])|v?\d)", re.IGNORECASE)
 WAITING_LABEL = "needs-decision"
 UNREADABLE = {"account", "plan"}  # always fail; "comments" fails only without a QUESTIONS line
 ISSUE_CONTEXT = os.path.join(
@@ -148,10 +150,12 @@ def fail(message):
 
 def nx_issue(title, labels):
     """True for an Nx update issue: it carries the label `nx-migrate` (case-insensitive) or its stripped title
-    starts with `Update Nx` as a word (case-insensitive). Kept the same in run-context.py."""
+    contains `update` (not preceded by a letter, digit or `_`), whitespace, `nx`, whitespace, `to`, whitespace
+    and then either a digit, optionally after a `v`, or `latest` not followed by a letter, digit, `_` or `-`
+    (case-insensitive). Kept the same in run-context.py."""
     if any(isinstance(name, str) and name.casefold() == NX_LABEL for name in labels or ()):
         return True
-    return isinstance(title, str) and NX_TITLE.match(title.strip()) is not None
+    return isinstance(title, str) and NX_TITLE.search(title.strip()) is not None
 
 
 def run(command, cwd=None, timeout=TIMEOUT):
