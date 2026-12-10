@@ -44,7 +44,7 @@ verdict changes a field that needs no lookup and always shows. Two writes are lo
 that a failed lookup could have changed too:
   - an answer posted during the run while the read before it has the line;
   - a stop marker or finish marker that the worker writes again with the same head, reason and attempt after an
-    answered one (only `answered` goes back to `-`), while the read after the run has the line.
+    answered one (only `answered` goes back to `-`), while the read before or after the run has the line.
 The RUNSTOP line's answered field also comes from a role lookup and is taken as it is (#473).
 In a read that has the line, a plan that is `stale unknown-commenter` also counts as current for the plan id and the attempt, unless that read has questions newer than the plan
 (issue-context.py names unknown-commenter first, so such a plan is stale either way). The exemptions still use the

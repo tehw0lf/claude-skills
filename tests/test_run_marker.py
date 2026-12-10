@@ -251,6 +251,12 @@ class SkippedPermissionTest(unittest.TestCase):
             "finish marker written again": (
                 out(plan(), finish_stop(1, answered="answered")), out(plan(), finish_stop(1), NO_ROLE),
             ),
+            "finish marker written again, answer hidden in the read before": (
+                out(plan(), finish_stop(1), NO_ROLE), out(plan(), finish_stop(1)),
+            ),
+            "stop marker written again, answer hidden in the read before": (
+                out(plan(), rewritten, NO_ROLE), out(plan(), rewritten),
+            ),
             "answer posted after a read with the line": (
                 out(plan(), questions("open"), NO_ROLE), out(plan(), questions("answered")),
             ),
