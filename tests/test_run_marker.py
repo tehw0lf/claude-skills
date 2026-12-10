@@ -301,7 +301,8 @@ class SkippedPermissionTest(unittest.TestCase):
 
     def spawns(self, working, pattern):
         """How many ticks start a run that leaves nothing, over a pattern of failed (True) and working lookups.
-        Each marker is fed back; `working` is the PLAN line a working lookup prints."""
+        One outcome per tick: the reads before and after the run see the same. Each marker is fed back; `working`
+        is the PLAN line a working lookup prints."""
         stop, count = [], 0
         for failed in pattern:
             read = out(UNKNOWN, *stop, NO_ROLE) if failed else out(working, *stop)
@@ -312,7 +313,7 @@ class SkippedPermissionTest(unittest.TestCase):
             stop, count = [run_stop(int(marked[2]), plan_id=marked[1])], count + 1
         return count
 
-    def test_the_hold_engages_whichever_lookups_fail(self):
+    def test_the_hold_engages_when_each_tick_has_one_lookup_outcome(self):
         stale = plan(state="stale", reason="owner-comment")
         # a commenter without write access: the plan is current, three runs and then held.
         # a writer: at most one release, when a lookup works again after a count that was built without it
@@ -320,6 +321,17 @@ class SkippedPermissionTest(unittest.TestCase):
             with self.subTest(name):
                 worst = max(self.spawns(working, pattern) for pattern in itertools.product((True, False), repeat=10))
                 self.assertEqual(worst, most)
+
+    def test_writer_whose_lookup_fails_only_after_each_run_is_not_held(self):
+        # known: the marker names the plan id, and the next read with a working lookup looks for plan=-
+        stale = plan(state="stale", reason="owner-comment")
+        stop = []
+        for _tick in range(5):
+            before = out(stale, *stop)
+            self.assertFalse(RUN_MARKER.has_work.held(before))
+            marked = ran(before, out(UNKNOWN, *stop, NO_ROLE), "planner")
+            self.assertEqual(marked[:2], ("MARK", "100"))
+            stop = [run_stop(int(marked[2]), plan_id=marked[1])]
 
     def test_reset_under_a_failed_lookup_names_the_plan(self):
         after = out(UNKNOWN, run_stop(2), pushed(), NO_ROLE)

@@ -48,8 +48,8 @@ that a failed lookup could have changed too:
 The RUNSTOP line's answered field also comes from a role lookup and is taken as it is (#473).
 The plan a MARK or RESET names, and the count it continues, is counted_plan() of has-work.py: in a read with the
 line, a plan that is `stale unknown-commenter` counts as current, unless the RUNSTOP line says `-` (the commenter
-may be a writer), which then stays. The hold of has-work.py uses the same function, so an issue is still held at the
-limit while a lookup keeps failing.
+may be a writer), which then stays, or the read has questions newer than the plan (then `-`). The hold of
+has-work.py uses the same function, so an issue is still held at the limit while a lookup keeps failing.
 
 The attempt of a MARK is the RUNSTOP line's attempt plus 1 when that line names that plan (`-` without
 one) and is not answered, else 1. A RESET needs such a RUNSTOP line with attempt 1 or more and an open issue.
@@ -202,7 +202,7 @@ def wrote(before, after):
 
 
 def open_count(lines):
-    """The attempt of the RUNSTOP line that still counts (current plan, not answered), else 0."""
+    """The attempt of the RUNSTOP line that still counts (plan of counted_plan(), not answered), else 0."""
     stop = first(lines, "RUNSTOP")
     if stop and stop[2] == has_work.counted_plan(lines) and stop[3].isdigit() and stop[5] == "-":
         return int(stop[3])

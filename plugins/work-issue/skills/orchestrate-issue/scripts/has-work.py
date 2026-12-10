@@ -100,8 +100,9 @@ Exit codes, as systemd.service(5) reads them for ExecCondition=:
        of a thread of more than 100 comments: the window cut itself loses nothing (the newest 100 hold
        the newest questions and every answer after them), but a comment that GitHub returned as null
        inside that window is not seen, so the check can then report a hit or a wait that the session
-       would decide the other way. `# SKIPPED permission` only ever leaves `open` where an answer
-       might exist, as the session reads it. Neither fails the check on its own. The reason is on stderr, nothing on stdout. Every `gh` call is given 60
+       would decide the other way. `# SKIPPED permission` leaves `open` where an answer
+       might exist, as the session reads it, and keeps a hold that a stale plan would release
+       (counted_plan). Neither fails the check on its own. The reason is on stderr, nothing on stdout. Every `gh` call is given 60
        seconds, the `issue-context.py` call 600 (it makes one role lookup per commenter).
        A script that systemd cannot start at all (path missing, `python3` not on the unit's PATH) is
        not 255: systemd skips the unit, see scheduling.md
@@ -376,8 +377,13 @@ def counted_plan(lines):
     commenter has no write access) or stale by that comment (the commenter is a writer, `owner-comment` with a
     working lookup, and the count is on `-`). The count then follows the marker that is there: `-` when the RUNSTOP
     line says `-` (issue-context.py prints such a line next to a plan only when the marker came after the plan),
-    else the plan id. So neither a hold nor a count is lost because a lookup failed. With questions newer than the
-    plan it is `-`: issue-context.py names unknown-commenter first, so such a plan is stale either way.
+    else the plan id. So a read with a failed lookup keeps the hold and the count that are there. With questions newer
+    than the plan it is `-`: issue-context.py names unknown-commenter first, so such a plan is stale either way.
+
+    It does not cover a writer whose lookup works again: a count built while it failed names the plan id, and a
+    working read says `-`, so that hold is released once and the count starts again. A writer whose lookup works
+    before every run and fails after it is never held, because each run writes the plan id and the next read looks
+    for `-`.
 
     The hold below and run-marker.py both use this, so the marker that is written is one the hold finds again while
     the lookup keeps failing."""
@@ -398,9 +404,8 @@ def counted_plan(lines):
 
 def held(lines):
     """True when the output has a RUNSTOP line (6 fields) with attempt 3 or more that is not answered and whose plan
-    field is counted_plan() (the id of the `PLAN … current` line, or `-` without one): the third run in a row of the
-    issue on this plan ended without a write on GitHub and nobody has acted since. A marker that names a plan that
-    is no longer current does not match."""
+    field is counted_plan(): the third run in a row of the issue on this plan ended without a write on GitHub and
+    nobody has acted since. A marker that names any other plan does not match."""
     plan = counted_plan(lines)
     for line in lines:
         stop = line.split("\t")
