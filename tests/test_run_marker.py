@@ -185,7 +185,8 @@ UNKNOWN = plan(state="stale", reason="unknown-commenter")
 
 
 class SkippedPermissionTest(unittest.TestCase):
-    """A role that cannot be read changes some fields in that read alone; a run's own writes never depend on it."""
+    """A role that cannot be read changes some fields in that read alone. A run's writes show in fields that need no
+    lookup, except the cases in test_writes_that_a_failed_lookup_hides."""
 
     def test_lookup_failed_before_the_run(self):
         before = out(UNKNOWN, run_stop(2), NO_ROLE)
@@ -240,6 +241,23 @@ class SkippedPermissionTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(ran(out(*old, NO_ROLE), out(*new)), ("NONE", "result"))
         self.assertEqual(ran(out(plan(), NO_ROLE), out(plan(), state="closed")), ("NONE", "result"))
+
+    def test_writes_that_a_failed_lookup_hides(self):
+        # known and accepted: these change only a field that the failed lookup could have changed too
+        answered = resume(marker=HEAD, reason="blocking", answered="answered")
+        rewritten = resume(marker=HEAD, reason="blocking")
+        cases = {
+            "stop marker written again": (out(plan(), answered), out(plan(), rewritten, NO_ROLE)),
+            "finish marker written again": (
+                out(plan(), finish_stop(1, answered="answered")), out(plan(), finish_stop(1), NO_ROLE),
+            ),
+            "answer posted after a read with the line": (
+                out(plan(), questions("open"), NO_ROLE), out(plan(), questions("answered")),
+            ),
+        }
+        for name, (before, after) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(ran(before, after), MARKED)
 
     def test_reset_under_a_failed_lookup_names_the_plan(self):
         after = out(UNKNOWN, run_stop(2), pushed(), NO_ROLE)

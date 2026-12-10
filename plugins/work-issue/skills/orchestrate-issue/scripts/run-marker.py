@@ -35,13 +35,17 @@ counting either would reset the count after a run that left nothing. One excepti
 the line for a window (`only the newest 100 of <N>` comments or pull requests, N above 100) excuses nothing. The
 window holds the newest items, so a line that first shows up after the run was not hidden before: it is new.
 
-`# SKIPPED permission` means the role of an author could not be read, and does not make a read incomplete. Such a
-lookup can only lower a field: PLAN to `stale unknown-commenter`, QUESTIONS to `open`, RESUME and FINISHSTOP
-answered to `-`, PR head and title to `-`. A difference in one of these fields is no write when the read that shows
-the lowered value has the line; in the other direction it counts, so an answer that the session posted during the
-run still shows when a lookup fails in the read after it. What the agents write themselves (plan, questions,
-branch, pull request, verdict, stop marker) needs no lookup and always shows. One write is lost: an answer posted
-during the run while the read before it has the line cannot be told from an answer that the failed lookup hid.
+`# SKIPPED permission` means the role of an author could not be read, and does not make a read incomplete. Of the
+compared fields, such a lookup can only lower these: PLAN to `stale unknown-commenter`, QUESTIONS to `open`, RESUME
+and FINISHSTOP answered to `-`, PR head and title to `-`. A difference in one of them is no write when the read that
+shows the lowered value has the line; in the other direction it counts, so an answer that the session posted during
+the run still shows when a lookup fails in the read after it. A new plan, questions comment, branch, pull request or
+verdict changes a field that needs no lookup and always shows. Two writes are lost, because they change only a field
+that a failed lookup could have changed too:
+  - an answer posted during the run while the read before it has the line;
+  - a stop marker or finish marker that the worker writes again with the same head, reason and attempt after an
+    answered one (only `answered` goes back to `-`), while the read after the run has the line.
+The RUNSTOP line's answered field also comes from a role lookup and is taken as it is (#473).
 In a read that has the line, a plan that is `stale unknown-commenter` also counts as current for the plan id and the attempt, unless that read has questions newer than the plan
 (issue-context.py names unknown-commenter first, so such a plan is stale either way). The exemptions still use the
 rules of has-work.py unchanged.
