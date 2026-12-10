@@ -56,9 +56,10 @@ Output, one tab-separated line per fact:
               revision the history does not hold, is # SKIPPED edits)
   NXMIGRATE <owner/repo#n>  <label|title>
               replaces the ISSUE line of a labelled issue that is an Nx update issue: it carries the label
-              `nx-migrate` (compared case-insensitively; reason `label`) or its title, stripped, contains
-              `update nx to` followed by a version (optionally with a leading `v`) or by `latest` as a whole word,
-              case-insensitively with any whitespace between the words (reason `title`). Such an issue is run with the
+              `nx-migrate` (compared case-insensitively; reason `label`) or its title, stripped, contains `update`
+              (not preceded by a letter, digit or `_`), whitespace, `nx`, whitespace, `to`, whitespace and then
+              either a digit, optionally after a `v`, or `latest` not followed by a letter, digit, `_` or `-`,
+              case-insensitively (reason `title`). Such an issue is run with the
               `nx-migrate` skill, never through work-issue (#356), so it is not taken; the session replaces its
               `auto-work` label. Its labeler and edit history are not read. The same rule is in has-work.py and in
               the text of orchestrate-issue and propose-auto-work (docs/coupling.md). Only labelled issues are
@@ -431,8 +432,9 @@ def labeler(repo, number, label):
 
 def nx_issue(title, labels):
     """True for an Nx update issue: it carries the label `nx-migrate` (case-insensitive) or its stripped title
-    contains `update nx to` followed by a version (optionally with a leading `v`) or by `latest` as a whole word
-    (case-insensitive, any whitespace between the words). Kept the same in has-work.py."""
+    contains `update` (not preceded by a letter, digit or `_`), whitespace, `nx`, whitespace, `to`, whitespace
+    and then either a digit, optionally after a `v`, or `latest` not followed by a letter, digit, `_` or `-`
+    (case-insensitive). Kept the same in has-work.py."""
     if any(isinstance(name, str) and name.casefold() == NX_LABEL for name in labels or ()):
         return True
     return isinstance(title, str) and NX_TITLE.search(title.strip()) is not None

@@ -17,8 +17,9 @@ that reports itself incomplete or holds more than 1000 results is a failed check
 with more results than the first page when no issue on that page is a hit. Every listed issue that is not a
 recognised Nx update issue (first rule) is read with `issue-context.py` (work-issue skill), and the rule per issue is:
   - a recognised Nx update issue (it carries the label `nx-migrate`, compared case-insensitively, or its title,
-    stripped, contains `update nx to` followed by a version, optionally with a leading `v`, or by `latest` as a
-    whole word, case-insensitively with any whitespace between the words): no hit, and `issue-context.py` is not run
+    stripped, contains `update` (not preceded by a letter, digit or `_`), whitespace, `nx`, whitespace, `to`,
+    whitespace and then either a digit, optionally after a `v`, or `latest` not followed by a letter, digit, `_`
+    or `-`, case-insensitively): no hit, and `issue-context.py` is not run
     for it. Nx updates are run with the `nx-migrate` skill or the `nx-migrator` agent, never through
     work-issue (the decision recorded in #356); the `orchestrate-issue` session replaces a mistaken `auto-work`
     on such an issue, this script stays read-only. The same rule is in run-context.py and in the text of
@@ -149,8 +150,9 @@ def fail(message):
 
 def nx_issue(title, labels):
     """True for an Nx update issue: it carries the label `nx-migrate` (case-insensitive) or its stripped title
-    contains `update nx to` followed by a version (optionally with a leading `v`) or by `latest` as a whole word
-    (case-insensitive, any whitespace between the words). Kept the same in run-context.py."""
+    contains `update` (not preceded by a letter, digit or `_`), whitespace, `nx`, whitespace, `to`, whitespace
+    and then either a digit, optionally after a `v`, or `latest` not followed by a letter, digit, `_` or `-`
+    (case-insensitive). Kept the same in run-context.py."""
     if any(isinstance(name, str) and name.casefold() == NX_LABEL for name in labels or ()):
         return True
     return isinstance(title, str) and NX_TITLE.search(title.strip()) is not None
