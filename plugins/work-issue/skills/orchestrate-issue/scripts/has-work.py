@@ -50,7 +50,7 @@ recognised Nx update issue (first rule) is read with `issue-context.py` (work-is
     `parked` is then false because there is no `PLAN … current` line (a stale plan makes the issue a hit again: the session sends the planner, which asks the owner before it adopts a branch with such a marker)
   - an issue that is held back: a `RUNSTOP` line (the run marker the `orchestrate-issue` session writes after a run
     that left no write on GitHub) with attempt 3 or more, not `answered`, whose plan field is the id of the
-    `PLAN … current` line (or `-` when there is no such line): no hit, the third run in a row without result has
+    `PLAN … current` line (or `-` when there is no such line; the one exception is below): no hit, the third run in a row without result has
     happened (after a run with a result the session writes a marker with attempt 0, which resets the count).
     Attempts 1 and 2 are a hit (the retry). A later comment without a marker by ACCOUNT or an account with write
     access (`answered`) or a different current plan id makes it a hit again; so does a plan named by the marker
