@@ -198,21 +198,34 @@ class SkippedPermissionTest(unittest.TestCase):
     def test_lookup_failed_in_the_single_read(self):
         self.assertEqual(alone(out(UNKNOWN, run_stop(2), NO_ROLE)), ("MARK", "100", "3", "session", "hold"))
 
-    def test_fields_that_a_lookup_changes_are_not_compared(self):
-        hidden_pr = line("PR", "#9", "open", "closes", "-", "-")
-        cases = {
-            "QUESTIONS state": (questions("open"), questions("answered")),
-            "PR head and title": (hidden_pr, pr()),
-            "RESUME answered": (resume(marker=HEAD, reason="review"),
-                                resume(marker=HEAD, reason="review", answered="answered")),
-            "FINISHSTOP answered": (finish_stop(1), finish_stop(1, answered="answered")),
-        }
-        for name, (without, full) in cases.items():
+    # (the line as a failed lookup shows it, the line as it is)
+    LOWERED = {
+        "QUESTIONS state": (questions("open"), questions("answered")),
+        "PR head and title": (line("PR", "#9", "open", "closes", "-", "-"), pr()),
+        "RESUME answered": (resume(marker=HEAD, reason="review"),
+                            resume(marker=HEAD, reason="review", answered="answered")),
+        "FINISHSTOP answered": (finish_stop(1), finish_stop(1, answered="answered")),
+    }
+
+    def test_values_lowered_by_a_failed_lookup_are_no_write(self):
+        for name, (lowered, full) in self.LOWERED.items():
             with self.subTest(name):
-                failed = out(plan(), without, NO_ROLE)
+                failed = out(plan(), lowered, NO_ROLE)
                 complete = out(plan(), full)
                 self.assertEqual(ran(failed, complete), MARKED, "failed before")
                 self.assertEqual(ran(complete, failed), MARKED, "failed after")
+
+    def test_a_change_the_failed_lookup_cannot_explain_is_a_write(self):
+        # the read that shows the lowered value read every role, so the other value is new
+        for name, (lowered, full) in self.LOWERED.items():
+            with self.subTest(name):
+                self.assertEqual(ran(out(plan(), lowered), out(plan(), full, NO_ROLE)), ("NONE", "result"), "raised")
+                self.assertEqual(ran(out(plan(), full, NO_ROLE), out(plan(), lowered)), ("NONE", "result"), "lowered")
+
+    def test_answer_posted_by_the_session_resets_although_a_later_lookup_fails(self):
+        before = out(questions("open"), run_stop(1, plan_id="-"))
+        after = out(questions("answered"), run_stop(1, plan_id="-"), NO_ROLE)
+        self.assertEqual(ran(before, after, "planner"), ("RESET", "-"))
 
     def test_writes_of_the_run_still_count(self):
         cases = {

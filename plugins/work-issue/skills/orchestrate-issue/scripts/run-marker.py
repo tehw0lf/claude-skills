@@ -35,11 +35,14 @@ counting either would reset the count after a run that left nothing. One excepti
 the line for a window (`only the newest 100 of <N>` comments or pull requests, N above 100) excuses nothing. The
 window holds the newest items, so a line that first shows up after the run was not hidden before: it is new.
 
-`# SKIPPED permission` means the role of an author could not be read, and does not make a read incomplete. When
-either read has it, the fields such a lookup changes are not compared: PLAN state and reason, QUESTIONS state,
-RESUME and FINISHSTOP answered, PR head and title. A run's own writes still show, because they are by the account
-the agents act as, which needs no lookup. In a read that has the line, a plan that is `stale unknown-commenter`
-also counts as current for the plan id and the attempt, unless that read has questions newer than the plan
+`# SKIPPED permission` means the role of an author could not be read, and does not make a read incomplete. Such a
+lookup can only lower a field: PLAN to `stale unknown-commenter`, QUESTIONS to `open`, RESUME and FINISHSTOP
+answered to `-`, PR head and title to `-`. A difference in one of these fields is no write when the read that shows
+the lowered value has the line; in the other direction it counts, so an answer that the session posted during the
+run still shows when a lookup fails in the read after it. What the agents write themselves (plan, questions,
+branch, pull request, verdict, stop marker) needs no lookup and always shows. One write is lost: an answer posted
+during the run while the read before it has the line cannot be told from an answer that the failed lookup hid.
+In a read that has the line, a plan that is `stale unknown-commenter` also counts as current for the plan id and the attempt, unless that read has questions newer than the plan
 (issue-context.py names unknown-commenter first, so such a plan is stale either way). The exemptions still use the
 rules of has-work.py unchanged.
 
@@ -72,9 +75,15 @@ SOURCES = {
 }
 # field counts of the lines that are compared; a line of another shape ends the run instead of being ignored
 FIELDS = {"ISSUE": 7, "PR": 6, "QUESTIONS": 4, "PLAN": 7, "RESUME": 10, "PUSHED": 5, "FINISHSTOP": 7, "RUNSTOP": 6}
-# field indexes left out of the comparison: always, and when a role lookup failed in one of the reads
-UNCOMPARED = {"RESUME": {4}}  # mergeable
-NEEDS_A_ROLE = {"PR": {4, 5}, "QUESTIONS": {3}, "PLAN": {4, 5}, "RESUME": {9}, "FINISHSTOP": {6}}
+RESUME_MERGEABLE = 4
+# per kind of line the fields that a failed role lookup lowers: {field index: (index to look at, lowered value)}
+LOWERED = {
+    "PR": {4: (4, "-"), 5: (5, "-")},
+    "QUESTIONS": {3: (3, "open")},
+    "PLAN": {4: (5, "unknown-commenter"), 5: (5, "unknown-commenter")},
+    "RESUME": {9: (9, "-")},
+    "FINISHSTOP": {6: (6, "-")},
+}
 
 
 def load_has_work():
@@ -145,30 +154,42 @@ def role_unread(lines):
     return "permission" in skipped_sources(lines)
 
 
-def compared(lines, without_roles=False):
-    """{(kind, item): fields} for the lines that show a write. `without_roles` leaves out what needs a role lookup."""
+def compared(lines):
+    """{(kind, item): fields} for the lines that show a write."""
     found = {}
     for line in lines:
         fields = line.split("\t")
         kind = fields[0]
         if kind == "ISSUE":
             found[(kind, "")] = [fields[2]]
-            continue
-        if kind not in SOURCES:
-            continue
-        left_out = UNCOMPARED.get(kind, set()) | (NEEDS_A_ROLE.get(kind, set()) if without_roles else set())
-        item = "" if kind in ("QUESTIONS", "PLAN") else fields[1]
-        found[(kind, item)] = [field for index, field in enumerate(fields) if index not in left_out]
+        elif kind in ("QUESTIONS", "PLAN"):
+            found[(kind, "")] = fields
+        elif kind in ("PR", "PUSHED", "FINISHSTOP", "RESUME"):
+            found[(kind, fields[1])] = fields
     return found
 
 
+def changed(kind, old, new, old_unread, new_unread):
+    """True when two lines of the same item differ in a way that shows a write. `old_unread` and `new_unread` say
+    whether a role lookup failed in that read."""
+    for index, (was, now) in enumerate(zip(old, new)):
+        if was == now or (kind == "RESUME" and index == RESUME_MERGEABLE):
+            continue
+        if index in LOWERED.get(kind, {}):
+            at, lowered = LOWERED[kind][index]
+            if (old_unread and old[at] == lowered) or (new_unread and new[at] == lowered):
+                continue
+        return True
+    return False
+
+
 def wrote(before, after):
-    without_roles = role_unread(before) or role_unread(after)
-    old, new = compared(before, without_roles), compared(after, without_roles)
+    old, new = compared(before), compared(after)
+    old_unread, new_unread = role_unread(before), role_unread(after)
     old_skipped, new_skipped = skipped_sources(before, unreadable_only=True), skipped_sources(after)
     for key in old.keys() | new.keys():
         if key in old and key in new:
-            if old[key] != new[key]:
+            if changed(key[0], old[key], new[key], old_unread, new_unread):
                 return True
         elif not SOURCES.get(key[0], set()) & (new_skipped if key in old else old_skipped):
             return True
