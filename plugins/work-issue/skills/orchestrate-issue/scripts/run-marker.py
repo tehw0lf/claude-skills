@@ -46,11 +46,11 @@ that a failed lookup could have changed too:
   - a stop marker or finish marker that the worker writes again with the same head, reason and attempt after an
     answered one (only `answered` goes back to `-`), while the read before or after the run has the line.
 The RUNSTOP line's answered field also comes from a role lookup and is taken as it is (#473).
-In a read that has the line, a plan that is `stale unknown-commenter` also counts as current for the plan id and the attempt, unless that read has questions newer than the plan
-(issue-context.py names unknown-commenter first, so such a plan is stale either way). The exemptions still use the
-rules of has-work.py unchanged.
+The plan a MARK or RESET names, and the count it continues, is counted_plan() of has-work.py: in a read with the
+line, a plan that is `stale unknown-commenter` counts as current. The hold of has-work.py uses the same function, so
+an issue is still held at the limit while a lookup keeps failing.
 
-The attempt of a MARK is the RUNSTOP line's attempt plus 1 when that line names the current plan (`-` without
+The attempt of a MARK is the RUNSTOP line's attempt plus 1 when that line names that plan (`-` without
 one) and is not answered, else 1. A RESET needs such a RUNSTOP line with attempt 1 or more and an open issue.
 
 After a spawned run no exemption applies: an exempt state is one in which nothing is spawned, so after a run it
@@ -200,23 +200,10 @@ def wrote(before, after):
     return False
 
 
-def current_plan_id(lines):
-    """The id of the current plan, or `-`. A plan that only a failed role lookup made stale counts as current."""
-    current = has_work.current_plan(lines)[0]
-    if current:
-        return current
-    plan = first(lines, "PLAN")
-    if plan and role_unread(lines) and plan[4:6] == ["stale", "unknown-commenter"]:
-        questions = first(lines, "QUESTIONS")
-        if not (questions and questions[2] > plan[2]):
-            return plan[1]
-    return "-"
-
-
 def open_count(lines):
     """The attempt of the RUNSTOP line that still counts (current plan, not answered), else 0."""
     stop = first(lines, "RUNSTOP")
-    if stop and stop[2] == current_plan_id(lines) and stop[3].isdigit() and stop[5] == "-":
+    if stop and stop[2] == has_work.counted_plan(lines) and stop[3].isdigit() and stop[5] == "-":
         return int(stop[3])
     return 0
 
@@ -252,7 +239,7 @@ def exemption(lines, not_taken):
 def mark(lines, reason):
     attempt = open_count(lines) + 1
     hold = "hold" if attempt >= has_work.RUN_LIMIT else "-"
-    return ("MARK", current_plan_id(lines), str(attempt), reason, hold)
+    return ("MARK", has_work.counted_plan(lines), str(attempt), reason, hold)
 
 
 def decide(before, after, agent=None, not_taken=False):
@@ -265,7 +252,7 @@ def decide(before, after, agent=None, not_taken=False):
     if not wrote(before, after):
         return mark(after, agent)
     if first(after, "ISSUE")[2] == "open" and open_count(after) >= 1:
-        return ("RESET", current_plan_id(after))
+        return ("RESET", has_work.counted_plan(after))
     return ("NONE", "result")
 
 

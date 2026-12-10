@@ -265,6 +265,32 @@ class SkippedPermissionTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(ran(before, after), MARKED)
 
+    def test_hold_engages_while_the_lookup_keeps_failing(self):
+        # every read has the failed lookup; each marker is fed back as the next run's RUNSTOP line
+        stop = []
+        for attempt in (1, 2, 3):
+            read = out(UNKNOWN, *stop, NO_ROLE)
+            self.assertFalse(RUN_MARKER.has_work.held(read), f"before run {attempt}")
+            marked = ran(read, list(read), "planner")
+            self.assertEqual(marked[:3], ("MARK", "100", str(attempt)))
+            stop = [run_stop(int(marked[2]), plan_id=marked[1])]
+        held = out(UNKNOWN, *stop, NO_ROLE)
+        self.assertTrue(RUN_MARKER.has_work.held(held))
+        self.assertEqual(alone(held), ("NONE", "held"))
+
+    def test_hold_follows_the_counted_plan(self):
+        held = RUN_MARKER.has_work.held
+        self.assertTrue(held(out(plan(), run_stop(3))), "the lookup works again")
+        newer = questions("open", created="2026-12-01T11:00:00Z")
+        for name, read in {
+            "no skipped line": out(UNKNOWN, run_stop(3)),
+            "newer questions": out(UNKNOWN, newer, run_stop(3), NO_ROLE),
+            "owner comment": out(plan(state="stale", reason="owner-comment"), run_stop(3), NO_ROLE),
+            "issue edited": out(plan(state="stale", reason="issue-edited"), run_stop(3), NO_ROLE),
+        }.items():
+            with self.subTest(name):
+                self.assertFalse(held(read))
+
     def test_reset_under_a_failed_lookup_names_the_plan(self):
         after = out(UNKNOWN, run_stop(2), pushed(), NO_ROLE)
         self.assertEqual(ran(out(plan(), run_stop(2)), after), ("RESET", "100"))
