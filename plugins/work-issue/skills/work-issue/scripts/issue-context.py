@@ -100,9 +100,11 @@ Output, one tab-separated line per fact, in this order:
               orchestrate-issue session after a run of this issue that left no write on GitHub, and with attempt 0
               after a run that did leave one, to reset the count). No line when that marker says `plan=-` and
               ACCOUNT posted a plan after it, current or stale by now: that plan ended the count. answered: a later
-              comment by an account with admin, maintain or write permission (ACCOUNT included; a permission that
-              could not be read does not set it) whose first line is none of the markers (plan, questions,
-              finish-stopped, finish-released, run-stopped). The marker is a marker like the others: it is no owner
+              comment by an account with admin, maintain or write permission (ACCOUNT included, which needs no
+              lookup) whose first line is none of the markers (plan, questions,
+              finish-stopped, finish-released, run-stopped). A comment whose author's permission could not be read
+              never sets it, also when it is the only comment after the marker: a writer's release is seen only in a
+              read that can read their permission. The marker is a marker like the others: it is no owner
               comment (PLAN stays as it is) and no answer (QUESTIONS stays as it is). Only facts: whether the marker
               still counts (same PLAN id) is for the caller to compare
   MANIFEST  <path>  <version or ->
@@ -511,7 +513,8 @@ def print_run_stop(repo, comments, login):
     """RUNSTOP line: the newest run marker written by `login` (anyone can comment, so only the account the agents
     act as counts). Only facts: the caller compares the plan id with PLAN and the attempt with its limit.
     answered: a later comment by an account with admin, maintain or write permission that is no marker (plan,
-    questions, finish-stopped, finish-released, run-stopped). An unreadable role does not set it.
+    questions, finish-stopped, finish-released, run-stopped). A comment whose author's role cannot be read never
+    sets it: whoever cannot be shown to be a writer releases nothing.
     No line for a marker with plan `-` once `login` posted a plan after it: the plan is the result that ends the
     count, and without this the marker would match again as soon as that plan turns stale."""
     newest = None
