@@ -1,0 +1,414 @@
+"""Tests of run-marker.py: whether the orchestrate-issue session posts a run marker, a reset marker or nothing.
+
+No network and no `gh`: the saved issue-context.py outputs are written by hand here, and the one `gh` read of the
+script (checks_green() of has-work.py) is stubbed. It is loaded by path (its name has a hyphen); the argument tests
+run it as a program. Run from the repository root:
+python3 -m unittest discover -s tests
+"""
+import importlib.util
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "plugins" / "work-issue" / "skills" / "orchestrate-issue" / "scripts" / "run-marker.py"
+
+spec = importlib.util.spec_from_file_location("run_marker_under_test", SCRIPT)
+RUN_MARKER = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(RUN_MARKER)
+
+HEAD = "a" * 40
+OTHER_HEAD = "b" * 40
+
+
+def line(*fields):
+    return "\t".join(str(field) for field in fields)
+
+
+def issue(state="open", labels="auto-work"):
+    return line("ISSUE", "o/r#7", state, "owner", "human", labels, "-")
+
+
+def title(text="fix the thing"):
+    return line("TITLE", text)
+
+
+def pr(number="#9", state="open", head="fix/7-x"):
+    return line("PR", number, state, "closes", head, "fix: x")
+
+
+def questions(state="open", cid=50):
+    return line("QUESTIONS", cid, "2026-12-01T10:00:00Z", state)
+
+
+def plan(cid=100, state="current", adopted="-"):
+    return line("PLAN", cid, "2026-12-01T10:00:00Z", "c" * 40, state, "-", adopted)
+
+
+def resume(head=HEAD, plan_id=100, mergeable="mergeable", verdicts=0, marker="-", reason="-", answered="-"):
+    return line("RESUME", "#9", head, plan_id, mergeable, "-", verdicts, marker, reason, answered)
+
+
+def pushed(plan_id=100, head=HEAD, branch="fix/7-x"):
+    return line("PUSHED", branch, head, 2, plan_id)
+
+
+def finish_stop(attempt=2, plan_id=100, head=HEAD, answered="-"):
+    return line("FINISHSTOP", "fix/7-x", head, plan_id, attempt, "validation", answered)
+
+
+def run_stop(attempt=1, plan_id=100, answered="-"):
+    return line("RUNSTOP", 900, plan_id, attempt, "worker", answered)
+
+
+def out(*lines, state="open", labels="auto-work", name="fix the thing"):
+    return [issue(state, labels), title(name), *lines]
+
+
+def alone(lines, **kwargs):
+    return RUN_MARKER.decide(None, lines, **kwargs)
+
+
+def ran(before, after, agent="worker"):
+    return RUN_MARKER.decide(before, after, agent)
+
+
+MARKED = ("MARK", "100", "1", "worker", "-")
+
+
+class ComparisonTest(unittest.TestCase):
+    def test_identical_reads_are_no_result(self):
+        read = out(plan(), pr(), resume(), pushed(), questions("answered"), finish_stop(1))
+        self.assertEqual(ran(read, list(read)), MARKED)
+
+    def test_each_compared_line_kind_is_a_write(self):
+        cases = {
+            "ISSUE state": (out(plan()), out(plan(), state="closed")),
+            "PR appears": (out(plan()), out(plan(), pr())),
+            "PR state": (out(plan(), pr()), out(plan(), pr(state="merged"))),
+            "QUESTIONS": (out(plan()), out(plan(), questions())),
+            "PLAN": (out(plan(100)), out(plan(101))),
+            "RESUME head": (out(plan(), resume()), out(plan(), resume(head=OTHER_HEAD))),
+            "RESUME verdicts": (out(plan(), resume()), out(plan(), resume(verdicts=1))),
+            "RESUME stop marker": (out(plan(), resume()), out(plan(), resume(marker=HEAD, reason="review"))),
+            "PUSHED": (out(plan()), out(plan(), pushed())),
+            "PUSHED head": (out(plan(), pushed()), out(plan(), pushed(head=OTHER_HEAD))),
+            "FINISHSTOP": (out(plan()), out(plan(), finish_stop(1))),
+            "line gone": (out(plan(), pushed()), out(plan())),
+        }
+        for name, (before, after) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(ran(before, after), ("NONE", "result"))
+
+    def test_mergeable_field_of_resume_is_not_compared(self):
+        before = out(plan(), resume(mergeable="unknown"))
+        after = out(plan(), resume(mergeable="conflicting"))
+        self.assertEqual(ran(before, after), MARKED)
+
+    def test_other_lines_are_not_compared(self):
+        before = out(plan(), line("WORKTREE", "clean", "main"))
+        after = out(
+            plan(), line("WORKTREE", "dirty", "x"), line("BRANCH", "local", "fix/7-x"),
+            line("MANIFEST", "package.json", "1.0.0"), line("REF", "#1", "issue", "open", "t"),
+            run_stop(2), name="another title", labels="auto-work,bug",
+        )
+        self.assertEqual(ran(before, after), ("MARK", "100", "3", "worker", "hold"))
+
+
+class SkippedSourceTest(unittest.TestCase):
+    CASES = (
+        (pr(), ("pull-requests", "query")),
+        (resume(), ("resume", "pull-requests", "query")),
+        (pushed(), ("pushed", "remote-branches", "query")),
+    )
+
+    def test_line_missing_under_its_skipped_source_counts_as_unchanged(self):
+        for missing, sources in self.CASES:
+            for source in sources:
+                with self.subTest(line=missing.split("\t")[0], source=source):
+                    full = out(plan(), missing)
+                    partial = out(plan(), f"# SKIPPED {source}: boom")
+                    self.assertEqual(ran(full, partial), MARKED, "missing after")
+                    self.assertEqual(ran(partial, full), MARKED, "missing before")
+
+    def test_comment_lines_missing_in_the_before_read(self):
+        for missing in (questions("answered"), finish_stop(1)):
+            with self.subTest(missing.split("\t")[0]):
+                before = out(plan(), "# SKIPPED comments: boom")
+                self.assertEqual(ran(before, out(plan(), missing)), MARKED)
+        self.assertEqual(ran(out("# SKIPPED plan: no account"), out(plan())), MARKED)
+
+    def test_skipped_source_of_another_kind_does_not_excuse(self):
+        before = out(plan(), pushed())
+        after = out(plan(), "# SKIPPED resume: boom")
+        self.assertEqual(ran(before, after), ("NONE", "result"))
+
+    def test_skipped_line_of_the_read_that_has_the_line_does_not_excuse(self):
+        before = out(plan(), "# SKIPPED pushed: boom", pushed())
+        self.assertEqual(ran(before, out(plan())), ("NONE", "result"))
+
+    def test_window_in_the_before_read_does_not_hide_a_new_line(self):
+        comments = "# SKIPPED comments: only the newest 100 of 150 comments were searched for mentions"
+        refs = "# SKIPPED pull-requests: only the newest 100 of 150 cross-references were read"
+        closing = "# SKIPPED pull-requests: only the newest 100 of 101 pull requests that close the issue were read"
+        cases = {
+            "first plan": (comments, [], [plan()]),
+            "first questions": (comments, [], [questions()]),
+            "new PR": (refs, [plan()], [plan(), pr(), resume()]),
+            "new closing PR": (closing, [plan()], [plan(), pr()]),
+        }
+        for name, (skipped, old, new) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(ran(out(*old, skipped), out(*new, skipped)), ("NONE", "result"))
+
+    def test_line_that_left_the_window_counts_as_unchanged(self):
+        before = out(plan(), questions("answered"))
+        after = out(plan(), "# SKIPPED comments: only the newest 100 of 101 comments were searched for mentions")
+        self.assertEqual(ran(before, after), MARKED)
+
+    def test_null_items_and_a_resume_window_still_excuse_the_before_read(self):
+        nulls = out(plan(), "# SKIPPED pull-requests: only the newest 100 of 3 cross-references were read")
+        self.assertEqual(ran(nulls, out(plan(), pr())), MARKED)
+        long_pr = out(plan(), "# SKIPPED resume: #9: only the newest 100 of 150 comments were read")
+        self.assertEqual(ran(long_pr, out(plan(), resume())), MARKED)
+
+    def test_changed_line_is_a_write_even_with_a_skipped_source(self):
+        before = out(plan(), pushed())
+        after = out(plan(), pushed(head=OTHER_HEAD), "# SKIPPED pushed: other branch")
+        self.assertEqual(ran(before, after), ("NONE", "result"))
+
+
+class IncompleteReadTest(unittest.TestCase):
+    INCOMPLETE = (
+        "# SKIPPED account: no login",
+        "# SKIPPED plan: the account is unknown",
+        "# SKIPPED comments: something went wrong",
+        "# SKIPPED comments: only the newest 100 of 80 comments were searched for mentions",
+        "# SKIPPED comments: only the newest 100 of 100 comments were searched for mentions",
+    )
+
+    def test_no_marker_in_either_mode(self):
+        for skipped in self.INCOMPLETE:
+            with self.subTest(skipped):
+                read = out(plan(), skipped)
+                self.assertEqual(alone(read), ("NONE", "incomplete-read"))
+                self.assertEqual(ran(out(plan()), read), ("NONE", "incomplete-read"))
+
+    def test_no_reset_either(self):
+        after = out(plan(), pushed(), run_stop(2), "# SKIPPED account: no login")
+        self.assertEqual(ran(out(plan()), after), ("NONE", "incomplete-read"))
+
+    def test_window_of_a_long_thread_is_complete(self):
+        read = out(plan(), "# SKIPPED comments: only the newest 100 of 250 comments were searched for mentions")
+        self.assertEqual(alone(read), ("MARK", "100", "1", "session", "-"))
+        self.assertEqual(ran(read, list(read)), MARKED)
+
+
+class ExemptionTest(unittest.TestCase):
+    def check(self, read, reason, **kwargs):
+        self.assertEqual(alone(read, **kwargs), ("NONE", reason))
+
+    def counted_after_a_run(self, read):
+        self.assertEqual(ran(read, list(read))[0], "MARK")
+
+    def test_not_taken(self):
+        self.check(out(plan()), "not-taken", not_taken=True)
+
+    def test_nx_by_label_and_by_title(self):
+        for read in (out(labels="auto-work,nx-migrate"), out(name="chore: update Nx to 22.1.0")):
+            self.check(read, "nx")
+            self.counted_after_a_run(read)
+
+    def test_closed(self):
+        self.check(out(plan(), state="closed"), "closed")
+
+    def test_held(self):
+        read = out(plan(), run_stop(3))
+        self.check(read, "held")
+        self.counted_after_a_run(read)
+
+    def test_open_questions_with_the_waiting_label(self):
+        read = out(questions(), labels="auto-work,needs-decision")
+        self.check(read, "questions-open")
+        self.counted_after_a_run(read)
+
+    def test_open_questions_without_the_label_are_counted(self):
+        self.assertEqual(alone(out(questions())), ("MARK", "-", "1", "session", "-"))
+
+    def test_answered_questions_with_the_label_are_counted(self):
+        read = out(questions("answered"), labels="needs-decision")
+        self.assertEqual(alone(read)[0], "MARK")
+
+    def test_parked(self):
+        read = out(plan(), pushed(), finish_stop(2))
+        self.check(read, "parked")
+        self.counted_after_a_run(read)
+
+    def stub_checks(self, green):
+        calls = []
+
+        def checks_green(repo, pull):
+            calls.append((repo, pull))
+            return green
+
+        original = RUN_MARKER.has_work.checks_green
+        RUN_MARKER.has_work.checks_green = checks_green
+        self.addCleanup(setattr, RUN_MARKER.has_work, "checks_green", original)
+        return calls
+
+    def test_own_pr_waiting_for_a_person(self):
+        calls = self.stub_checks(True)
+        for reason in ("review", "conflict"):
+            with self.subTest(reason):
+                read = out(plan(), resume(marker=HEAD[:12], reason=reason))
+                self.check(read, "waiting-pr")
+                self.counted_after_a_run(read)
+        self.assertEqual(calls, [])
+
+    def test_own_pr_waiting_for_checks(self):
+        calls = self.stub_checks(False)
+        read = out(plan(), resume(marker=HEAD, reason="pending-check"))
+        self.check(read, "waiting-pr")
+        self.assertEqual(calls, [("o/r", "#9")])
+
+    def test_pending_check_pr_with_green_checks_is_counted(self):
+        self.stub_checks(True)
+        self.assertEqual(alone(out(plan(), resume(marker=HEAD, reason="pending-check")))[0], "MARK")
+
+    def test_conflicting_pending_check_pr_is_counted_without_reading_checks(self):
+        calls = self.stub_checks(False)
+        read = out(plan(), resume(marker=HEAD, reason="pending-check", mergeable="conflicting"))
+        self.assertEqual(alone(read)[0], "MARK")
+        self.assertEqual(calls, [])
+
+    def test_answered_or_outdated_stop_marker_is_counted(self):
+        for read in (
+            out(plan(), resume(marker=HEAD, reason="review", answered="answered")),
+            out(plan(), resume(marker=OTHER_HEAD, reason="review")),
+            out(plan(), resume()),
+        ):
+            self.assertEqual(alone(read)[0], "MARK")
+
+    def test_branch_or_pr_on_another_plan(self):
+        for read in (out(plan(), pushed(plan_id=99)), out(plan(), resume(plan_id=99))):
+            self.check(read, "foreign")
+            self.counted_after_a_run(read)
+
+    def test_adopted_plan_is_not_foreign(self):
+        self.assertEqual(alone(out(plan(adopted=99), pushed(plan_id=99)))[0], "MARK")
+
+
+class AttemptTest(unittest.TestCase):
+    def test_attempt_and_plan(self):
+        cases = {
+            "no marker": (out(plan()), ("MARK", "100", "1", "session", "-")),
+            "same plan": (out(plan(), run_stop(1)), ("MARK", "100", "2", "session", "-")),
+            "other plan": (out(plan(), run_stop(2, plan_id=99)), ("MARK", "100", "1", "session", "-")),
+            "answered": (out(plan(), run_stop(2, answered="answered")), ("MARK", "100", "1", "session", "-")),
+            "no plan": (out(run_stop(1, plan_id="-")), ("MARK", "-", "2", "session", "-")),
+            "stale plan": (out(plan(state="stale"), run_stop(1)), ("MARK", "-", "1", "session", "-")),
+            "after a reset": (out(plan(), run_stop(0)), ("MARK", "100", "1", "session", "-")),
+            "third": (out(plan(), run_stop(2)), ("MARK", "100", "3", "session", "hold")),
+        }
+        for name, (read, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(alone(read), expected)
+
+    def test_reason_is_the_agent_after_a_run(self):
+        read = out(plan(), run_stop(2))
+        self.assertEqual(ran(read, list(read), "planner"), ("MARK", "100", "3", "planner", "hold"))
+
+    def test_values_come_from_the_read_after_the_run(self):
+        # the lines that differ are excused by a skipped source, so the run is no result
+        before = out(plan(), pushed())
+        after = out(plan(), run_stop(1), "# SKIPPED pushed: boom")
+        self.assertEqual(ran(before, after), ("MARK", "100", "2", "worker", "-"))
+
+
+class ResetTest(unittest.TestCase):
+    def test_write_with_an_open_count_resets(self):
+        self.assertEqual(ran(out(plan(), run_stop(2)), out(plan(), run_stop(2), pushed())), ("RESET", "100"))
+
+    def test_reset_without_a_current_plan(self):
+        after = out(run_stop(1, plan_id="-"), pushed(plan_id="-"))
+        self.assertEqual(ran(out(run_stop(1, plan_id="-")), after), ("RESET", "-"))
+
+    def test_nothing_to_reset(self):
+        cases = {
+            "attempt 0": out(plan(), pushed(), run_stop(0)),
+            "answered": out(plan(), pushed(), run_stop(2, answered="answered")),
+            "other plan": out(plan(), pushed(), run_stop(2, plan_id=99)),
+            "no marker": out(plan(), pushed()),
+            "closed": out(plan(), pushed(), run_stop(2), state="closed"),
+        }
+        for name, after in cases.items():
+            with self.subTest(name):
+                self.assertEqual(ran(out(plan()), after), ("NONE", "result"))
+
+
+class CommandTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.dir = Path(scratch.name)
+
+    def save(self, name, lines):
+        path = self.dir / name
+        path.write_text("".join(f"{entry}\n" for entry in lines), encoding="utf-8")
+        return str(path)
+
+    def call(self, *args):
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, cwd=self.dir)
+
+    def test_single_read(self):
+        done = self.call(self.save("only", out(plan(), run_stop(2))))
+        self.assertEqual((done.returncode, done.stdout), (0, "MARK\t100\t3\tsession\thold\n"))
+
+    def test_two_reads(self):
+        before = self.save("before", out(plan(), run_stop(1)))
+        after = self.save("after", out(plan(), run_stop(1), pushed()))
+        done = self.call("--before", before, "--agent", "worker", after)
+        self.assertEqual((done.returncode, done.stdout), (0, "RESET\t100\n"))
+
+    def test_not_taken(self):
+        done = self.call("--not-taken", self.save("only", out(plan())))
+        self.assertEqual((done.returncode, done.stdout), (0, "NONE\tnot-taken\n"))
+
+    def test_unreadable_checks_exit_2_without_output(self):
+        path = self.save("only", out(plan(), resume(marker=HEAD, reason="pending-check")))
+        empty_path = self.dir / "bin"
+        empty_path.mkdir()  # no `gh` to be found
+        done = subprocess.run(
+            [sys.executable, str(SCRIPT), path], capture_output=True, text=True, env={"PATH": str(empty_path)},
+        )
+        self.assertEqual((done.returncode, done.stdout), (2, ""))
+        self.assertIn("gh not found", done.stderr)
+
+    def test_errors_exit_2_without_output(self):
+        good = self.save("good", out(plan()))
+        no_issue = self.save("no-issue", [title()])
+        empty = self.save("empty", [])
+        short = self.save("short", out(line("PLAN", 100, "current")))
+        cases = {
+            "no argument": [],
+            "missing file": [str(self.dir / "nothing")],
+            "no ISSUE line": [no_issue],
+            "empty file": [empty],
+            "wrong field count": [short],
+            "unreadable before": ["--before", no_issue, "--agent", "worker", good],
+            "not-taken with before": ["--not-taken", "--before", good, "--agent", "worker", good],
+            "before without agent": ["--before", good, good],
+            "agent without before": ["--agent", "worker", good],
+            "bad agent": ["--before", good, "--agent", "reviewer", good],
+        }
+        for name, args in cases.items():
+            with self.subTest(name):
+                done = self.call(*args)
+                self.assertEqual((done.returncode, done.stdout), (2, ""))
+                self.assertTrue(done.stderr.strip())
+
+
+if __name__ == "__main__":
+    unittest.main()
