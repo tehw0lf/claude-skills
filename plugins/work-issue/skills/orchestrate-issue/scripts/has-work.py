@@ -57,7 +57,8 @@ recognised Nx update issue (first rule) is read with `issue-context.py` (work-is
     that is no longer current (stale, for example after an edit of the issue text). A plan that is stale because
     the role of a later commenter cannot be read (`unknown-commenter` with `# SKIPPED permission`, and no
     questions newer than the plan) does not release a hold, whether the marker names that plan or `-`
-    (`counted_plan`). A stop after a PR exists with a
+    (`counted_plan`), and it does not set `answered` either: a writer's comment releases the hold only in a read
+    that can read their role (ACCOUNT needs no lookup). A stop after a PR exists with a
     stop marker is decided by the `RESUME` rule (the session writes no run marker for an own PR waiting for a person
     or for checks); an own PR whose runs left no write and no stop marker (`RESUME … unknown`) is held from the
     third run too, and a push does not release it
@@ -405,7 +406,8 @@ def counted_plan(lines):
 def held(lines):
     """True when the output has a RUNSTOP line (6 fields) with attempt 3 or more that is not answered and whose plan
     field is counted_plan(): the third run in a row of the issue on this plan ended without a write on GitHub and
-    nobody has acted since. A marker that names any other plan does not match."""
+    nobody who can be shown to have write access has acted since (a comment whose author's role cannot be read
+    leaves the marker unanswered). A marker that names any other plan does not match."""
     plan = counted_plan(lines)
     for line in lines:
         stop = line.split("\t")

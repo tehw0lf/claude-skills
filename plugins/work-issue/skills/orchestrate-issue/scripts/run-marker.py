@@ -45,7 +45,11 @@ that a failed lookup could have changed too:
   - an answer posted during the run while the read before it has the line;
   - a stop marker or finish marker that the worker writes again with the same head, reason and attempt after an
     answered one (only `answered` goes back to `-`), while the read before or after the run has the line.
-The RUNSTOP line's answered field also comes from a role lookup and is taken as it is (#473).
+The RUNSTOP line's answered field also comes from a role lookup, and a comment whose author's role cannot be read
+never sets it. So while the lookup fails, a writer's release is not seen: the count of the marker continues (attempt
+plus 1, `hold` at the limit), and the new marker uses that release up, because it is newer than the comment. This is
+intended: nobody who cannot be shown to be a writer releases a count. A comment of the account the agents act as
+needs no lookup and always releases.
 The plan a MARK or RESET names, and the count it continues, is counted_plan() of has-work.py: in a read with the
 line, a plan that is `stale unknown-commenter` counts as current, unless the RUNSTOP line says `-` (the commenter
 may be a writer), which then stays, or the read has questions newer than the plan (then `-`). The hold of
@@ -202,7 +206,8 @@ def wrote(before, after):
 
 
 def open_count(lines):
-    """The attempt of the RUNSTOP line that still counts (plan of counted_plan(), not answered), else 0."""
+    """The attempt of the RUNSTOP line that still counts (plan of counted_plan(), not answered), else 0. A comment
+    whose author's role cannot be read leaves it unanswered, so the count goes on."""
     stop = first(lines, "RUNSTOP")
     if stop and stop[2] == has_work.counted_plan(lines) and stop[3].isdigit() and stop[5] == "-":
         return int(stop[3])

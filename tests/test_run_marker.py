@@ -333,6 +333,18 @@ class SkippedPermissionTest(unittest.TestCase):
             self.assertEqual(marked[:2], ("MARK", "100"))
             stop = [run_stop(int(marked[2]), plan_id=marked[1])]
 
+    def test_a_release_that_cannot_be_read_does_not_count(self):
+        # a writer released the count; while their role cannot be read it goes on, and the new marker uses it up
+        released = out(plan(state="stale", reason="owner-comment"), run_stop(3, answered="answered"))
+        unread = out(UNKNOWN, run_stop(3), NO_ROLE)
+        self.assertEqual(ran(released, unread, "planner"), ("MARK", "100", "4", "planner", "hold"))
+        self.assertEqual(ran(released, list(released), "planner"), ("MARK", "-", "1", "planner", "-"))
+
+    def test_a_hold_on_plan_dash_goes_on_while_the_lookup_fails(self):
+        read = out(UNKNOWN, run_stop(3, plan_id="-"), NO_ROLE)
+        self.assertTrue(RUN_MARKER.has_work.held(read))
+        self.assertEqual(ran(read, list(read), "planner"), ("MARK", "-", "4", "planner", "hold"))
+
     def test_reset_under_a_failed_lookup_names_the_plan(self):
         after = out(UNKNOWN, run_stop(2), pushed(), NO_ROLE)
         self.assertEqual(ran(out(plan(), run_stop(2)), after), ("RESET", "100"))

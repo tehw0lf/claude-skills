@@ -42,11 +42,16 @@ def comment(cid, author, body, minute):
             "createdAt": f"2026-12-01T10:{minute:02d}:00Z"}
 
 
-def capture(function, *args):
+def printed(function, *args):
+    """Every line the function prints, the `# SKIPPED` lines included."""
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         function(*args)
-    return [line for line in out.getvalue().splitlines() if not line.startswith("# ")]
+    return out.getvalue().splitlines()
+
+
+def capture(function, *args):
+    return [line for line in printed(function, *args) if not line.startswith("# ")]
 
 
 class RunStopLineTest(unittest.TestCase):
@@ -110,17 +115,39 @@ class RunStopLineTest(unittest.TestCase):
                                comment(2, ACCOUNT, marker(attempt=0, reason="reset"), 2)])
         self.assertEqual(lines, ["RUNSTOP\t2\t100\t0\treset\t-"])
 
-    def test_unreadable_author_leaves_it_unanswered_but_the_stale_plan_releases_the_hold(self):
+    def read(self, comments):
+        """The PLAN and RUNSTOP output as one run of issue-context.py prints it, `# SKIPPED` lines included."""
+        CONTEXT._roles.clear()
+        CONTEXT._unreadable.clear()
+        return (printed(CONTEXT.print_plan_state, "o/r", {}, comments, ACCOUNT)
+                + printed(CONTEXT.print_run_stop, "o/r", comments, ACCOUNT))
+
+    def test_unreadable_author_does_not_release_the_hold(self):
         comments = [comment(5, ACCOUNT, "<!-- work-issue:plan base=abcdef1 -->\nplan", 1),
                     comment(6, ACCOUNT, marker("5", 3), 2)]
-        held_lines = capture(CONTEXT.print_plan_state, "o/r", {}, comments, ACCOUNT) + self.run_stop(comments)
-        self.assertTrue(HAS_WORK.held(held_lines))
+        self.assertTrue(HAS_WORK.held(self.read(comments)))
         comments.append(comment(7, "mystery", "hi", 3))
-        plan = capture(CONTEXT.print_plan_state, "o/r", {}, comments, ACCOUNT)
-        stop = self.run_stop(comments)
-        self.assertIn("stale", plan[0])
-        self.assertEqual(stop, ["RUNSTOP\t6\t5\t3\tworker\t-"])
-        self.assertFalse(HAS_WORK.held(plan + stop))
+        lines = self.read(comments)
+        self.assertTrue(any(line.startswith("# SKIPPED permission:") for line in lines))
+        self.assertIn("RUNSTOP\t6\t5\t3\tworker\t-", lines)
+        self.assertTrue(HAS_WORK.held(lines))
+
+    def test_unreadable_author_does_not_release_a_hold_on_plan_dash(self):
+        comments = [comment(5, ACCOUNT, "<!-- work-issue:plan base=abcdef1 -->\nplan", 1),
+                    comment(6, ACCOUNT, marker("-", 3), 2),
+                    comment(7, "mystery", "hi", 3)]
+        lines = self.read(comments)
+        self.assertIn("RUNSTOP\t6\t-\t3\tworker\t-", lines)
+        self.assertTrue(HAS_WORK.held(lines))
+
+    def test_writer_after_an_unreadable_author_releases_the_hold(self):
+        comments = [comment(5, ACCOUNT, "<!-- work-issue:plan base=abcdef1 -->\nplan", 1),
+                    comment(6, ACCOUNT, marker("5", 3), 2),
+                    comment(7, "mystery", "hi", 3),
+                    comment(8, "writer", "try again", 4)]
+        lines = self.read(comments)
+        self.assertIn("RUNSTOP\t6\t5\t3\tworker\tanswered", lines)
+        self.assertFalse(HAS_WORK.held(lines))
 
     def test_plan_dash_marker_is_over_once_a_plan_follows_also_when_it_turns_stale(self):
         comments = [comment(5, ACCOUNT, marker("-", 3), 1)]
