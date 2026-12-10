@@ -35,6 +35,14 @@ counting either would reset the count after a run that left nothing. One excepti
 the line for a window (`only the newest 100 of <N>` comments or pull requests, N above 100) excuses nothing. The
 window holds the newest items, so a line that first shows up after the run was not hidden before: it is new.
 
+`# SKIPPED permission` means the role of an author could not be read, and does not make a read incomplete. When
+either read has it, the fields such a lookup changes are not compared: PLAN state and reason, QUESTIONS state,
+RESUME and FINISHSTOP answered, PR head and title. A run's own writes still show, because they are by the account
+the agents act as, which needs no lookup. In a read that has the line, a plan that is `stale unknown-commenter`
+also counts as current for the plan id and the attempt, unless that read has questions newer than the plan
+(issue-context.py names unknown-commenter first, so such a plan is stale either way). The exemptions still use the
+rules of has-work.py unchanged.
+
 The attempt of a MARK is the RUNSTOP line's attempt plus 1 when that line names the current plan (`-` without
 one) and is not answered, else 1. A RESET needs such a RUNSTOP line with attempt 1 or more and an open issue.
 
@@ -64,7 +72,9 @@ SOURCES = {
 }
 # field counts of the lines that are compared; a line of another shape ends the run instead of being ignored
 FIELDS = {"ISSUE": 7, "PR": 6, "QUESTIONS": 4, "PLAN": 7, "RESUME": 10, "PUSHED": 5, "FINISHSTOP": 7, "RUNSTOP": 6}
-RESUME_MERGEABLE = 4
+# field indexes left out of the comparison: always, and when a role lookup failed in one of the reads
+UNCOMPARED = {"RESUME": {4}}  # mergeable
+NEEDS_A_ROLE = {"PR": {4, 5}, "QUESTIONS": {3}, "PLAN": {4, 5}, "RESUME": {9}, "FINISHSTOP": {6}}
 
 
 def load_has_work():
@@ -131,25 +141,30 @@ def incomplete(lines):
     return any(line.startswith("# SKIPPED comments:") and not window(line) for line in lines)
 
 
-def compared(lines):
-    """{(kind, item): fields} for the lines that show a write."""
+def role_unread(lines):
+    return "permission" in skipped_sources(lines)
+
+
+def compared(lines, without_roles=False):
+    """{(kind, item): fields} for the lines that show a write. `without_roles` leaves out what needs a role lookup."""
     found = {}
     for line in lines:
         fields = line.split("\t")
         kind = fields[0]
         if kind == "ISSUE":
             found[(kind, "")] = [fields[2]]
-        elif kind in ("QUESTIONS", "PLAN"):
-            found[(kind, "")] = fields
-        elif kind in ("PR", "PUSHED", "FINISHSTOP"):
-            found[(kind, fields[1])] = fields
-        elif kind == "RESUME":
-            found[(kind, fields[1])] = fields[:RESUME_MERGEABLE] + fields[RESUME_MERGEABLE + 1:]
+            continue
+        if kind not in SOURCES:
+            continue
+        left_out = UNCOMPARED.get(kind, set()) | (NEEDS_A_ROLE.get(kind, set()) if without_roles else set())
+        item = "" if kind in ("QUESTIONS", "PLAN") else fields[1]
+        found[(kind, item)] = [field for index, field in enumerate(fields) if index not in left_out]
     return found
 
 
 def wrote(before, after):
-    old, new = compared(before), compared(after)
+    without_roles = role_unread(before) or role_unread(after)
+    old, new = compared(before, without_roles), compared(after, without_roles)
     old_skipped, new_skipped = skipped_sources(before, unreadable_only=True), skipped_sources(after)
     for key in old.keys() | new.keys():
         if key in old and key in new:
@@ -161,7 +176,16 @@ def wrote(before, after):
 
 
 def current_plan_id(lines):
-    return has_work.current_plan(lines)[0] or "-"
+    """The id of the current plan, or `-`. A plan that only a failed role lookup made stale counts as current."""
+    current = has_work.current_plan(lines)[0]
+    if current:
+        return current
+    plan = first(lines, "PLAN")
+    if plan and role_unread(lines) and plan[4:6] == ["stale", "unknown-commenter"]:
+        questions = first(lines, "QUESTIONS")
+        if not (questions and questions[2] > plan[2]):
+            return plan[1]
+    return "-"
 
 
 def open_count(lines):

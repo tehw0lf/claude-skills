@@ -39,12 +39,12 @@ def pr(number="#9", state="open", head="fix/7-x"):
     return line("PR", number, state, "closes", head, "fix: x")
 
 
-def questions(state="open", cid=50):
-    return line("QUESTIONS", cid, "2026-12-01T10:00:00Z", state)
+def questions(state="open", cid=50, created="2026-12-01T10:00:00Z"):
+    return line("QUESTIONS", cid, created, state)
 
 
-def plan(cid=100, state="current", adopted="-"):
-    return line("PLAN", cid, "2026-12-01T10:00:00Z", "c" * 40, state, "-", adopted)
+def plan(cid=100, state="current", adopted="-", reason="-"):
+    return line("PLAN", cid, "2026-12-01T10:00:00Z", "c" * 40, state, reason, adopted)
 
 
 def resume(head=HEAD, plan_id=100, mergeable="mergeable", verdicts=0, marker="-", reason="-", answered="-"):
@@ -178,6 +178,80 @@ class SkippedSourceTest(unittest.TestCase):
         before = out(plan(), pushed())
         after = out(plan(), pushed(head=OTHER_HEAD), "# SKIPPED pushed: other branch")
         self.assertEqual(ran(before, after), ("NONE", "result"))
+
+
+NO_ROLE = "# SKIPPED permission: someone: HTTP 502"
+UNKNOWN = plan(state="stale", reason="unknown-commenter")
+
+
+class SkippedPermissionTest(unittest.TestCase):
+    """A role that cannot be read changes some fields in that read alone; a run's own writes never depend on it."""
+
+    def test_lookup_failed_before_the_run(self):
+        before = out(UNKNOWN, run_stop(2), NO_ROLE)
+        self.assertEqual(ran(before, out(plan(), run_stop(2))), ("MARK", "100", "3", "worker", "hold"))
+
+    def test_lookup_failed_after_the_run(self):
+        after = out(UNKNOWN, run_stop(2), NO_ROLE)
+        self.assertEqual(ran(out(plan(), run_stop(2)), after), ("MARK", "100", "3", "worker", "hold"))
+
+    def test_lookup_failed_in_the_single_read(self):
+        self.assertEqual(alone(out(UNKNOWN, run_stop(2), NO_ROLE)), ("MARK", "100", "3", "session", "hold"))
+
+    def test_fields_that_a_lookup_changes_are_not_compared(self):
+        hidden_pr = line("PR", "#9", "open", "closes", "-", "-")
+        cases = {
+            "QUESTIONS state": (questions("open"), questions("answered")),
+            "PR head and title": (hidden_pr, pr()),
+            "RESUME answered": (resume(marker=HEAD, reason="review"),
+                                resume(marker=HEAD, reason="review", answered="answered")),
+            "FINISHSTOP answered": (finish_stop(1), finish_stop(1, answered="answered")),
+        }
+        for name, (without, full) in cases.items():
+            with self.subTest(name):
+                failed = out(plan(), without, NO_ROLE)
+                complete = out(plan(), full)
+                self.assertEqual(ran(failed, complete), MARKED, "failed before")
+                self.assertEqual(ran(complete, failed), MARKED, "failed after")
+
+    def test_writes_of_the_run_still_count(self):
+        cases = {
+            "new plan": ([plan(100)], [plan(101)]),
+            "new questions": ([plan(), questions(cid=50)], [plan(), questions(cid=51)]),
+            "RESUME head": ([plan(), resume()], [plan(), resume(head=OTHER_HEAD)]),
+            "verdict": ([plan(), resume()], [plan(), resume(verdicts=1)]),
+            "pushed branch": ([plan()], [plan(), pushed()]),
+            "PR state": ([plan(), pr()], [plan(), pr(state="merged")]),
+        }
+        for name, (old, new) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(ran(out(*old, NO_ROLE), out(*new)), ("NONE", "result"))
+        self.assertEqual(ran(out(plan(), NO_ROLE), out(plan(), state="closed")), ("NONE", "result"))
+
+    def test_reset_under_a_failed_lookup_names_the_plan(self):
+        after = out(UNKNOWN, run_stop(2), pushed(), NO_ROLE)
+        self.assertEqual(ran(out(plan(), run_stop(2)), after), ("RESET", "100"))
+
+    def test_without_the_line_those_changes_are_writes(self):
+        self.assertEqual(ran(out(plan(), questions("open")), out(plan(), questions("answered"))), ("NONE", "result"))
+        stale = plan(state="stale", reason="owner-comment")
+        self.assertEqual(ran(out(plan()), out(stale)), ("NONE", "result"))
+
+    def test_plans_that_are_not_taken_as_current(self):
+        newer = questions("open", created="2026-12-01T11:00:00Z")
+        cases = {
+            "no skipped line": out(UNKNOWN),
+            "newer questions": out(UNKNOWN, newer, NO_ROLE),
+            "owner comment": out(plan(state="stale", reason="owner-comment"), NO_ROLE),
+            "issue edited": out(plan(state="stale", reason="issue-edited"), NO_ROLE),
+        }
+        for name, read in cases.items():
+            with self.subTest(name):
+                self.assertEqual(alone(read)[:2], ("MARK", "-"))
+
+    def test_older_questions_do_not_make_the_plan_stale(self):
+        older = questions("answered", created="2026-12-01T09:00:00Z")
+        self.assertEqual(alone(out(older, UNKNOWN, NO_ROLE))[:2], ("MARK", "100"))
 
 
 class IncompleteReadTest(unittest.TestCase):
