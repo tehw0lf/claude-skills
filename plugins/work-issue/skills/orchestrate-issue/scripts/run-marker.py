@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Say whether the orchestrate-issue session posts a run marker, a reset marker or nothing after a run of one
-issue. Reads saved issue-context.py outputs and nothing else: no `gh` call, no network, no write.
+issue. Reads saved issue-context.py outputs and writes nothing. One case needs `gh` (read-only): when nothing was
+spawned and an own PR carries an unanswered `pending-check` stop marker on its head and is not conflicting, the
+required checks of the repository and of that PR are read, as has-work.py does.
 
 usage: run-marker.py [--not-taken] <read>
          nothing was spawned for the issue: <read> is the one saved issue-context.py output.
@@ -19,6 +21,8 @@ Output, one tab-separated line:
            post nothing. incomplete-read: the read could not be taken as complete, say so in the report.
            result: the run left a write and there is no count to reset. The others are exemptions that apply
            only when nothing was spawned: not-taken, nx, closed, held, questions-open, parked, waiting-pr, foreign
+           waiting-pr is `waiting` of resume_state() in has-work.py: an unanswered stop marker on the PR head,
+           except a `pending-check` one whose PR is conflicting or whose required checks all pass by now
 
 The read that gives the marker its values (the read after the run, or the only read) is incomplete when it has a
 `# SKIPPED account` or `# SKIPPED plan` line, or a `# SKIPPED comments` line other than the one for a thread of
@@ -27,7 +31,9 @@ more than 100 comments: its PLAN and RUNSTOP lines may be missing, so a marker w
 A run left a write when the two reads differ in the ISSUE state or in a PR, QUESTIONS, PLAN, RESUME, PUSHED or
 FINISHSTOP line. The mergeable field of RESUME is not compared (GitHub changes it by itself), and a line that is
 missing in one read counts as unchanged when that read has a `# SKIPPED` line for a source of that kind of line:
-counting either would reset the count after a run that left nothing.
+counting either would reset the count after a run that left nothing. One exception: in the read before the run,
+the line for a window (`only the newest 100 of <N>` comments or pull requests, N above 100) excuses nothing. The
+window holds the newest items, so a line that first shows up after the run was not hidden before: it is new.
 
 The attempt of a MARK is the RUNSTOP line's attempt plus 1 when that line names the current plan (`-` without
 one) and is not answered, else 1. A RESET needs such a RUNSTOP line with attempt 1 or more and an open issue.
@@ -37,7 +43,7 @@ either shows as a changed line or is a stop that has to be counted (a resumed PR
 stop marker would otherwise count as waiting forever).
 
 Exit 0 with a line. Exit 2 with the reason on stderr and nothing on stdout for a bad argument, a file that
-cannot be read or a file without an ISSUE line.
+cannot be read, a file without an ISSUE line or required checks that cannot be read.
 """
 import argparse
 import importlib.util
@@ -99,21 +105,30 @@ def first(lines, kind):
     return next((line.split("\t") for line in lines if line.split("\t")[0] == kind), None)
 
 
-def skipped_sources(lines):
-    return {line[len("# SKIPPED "):].split(":")[0].strip() for line in lines if line.startswith("# SKIPPED ")}
+def window(line):
+    """True for the line of a plain window: more than 100 items, of which the newest 100 were read."""
+    found = re.search(r"only the newest 100 of (\d+) ", line)
+    return bool(found) and int(found.group(1)) > 100
+
+
+def skipped_sources(lines, unreadable_only=False):
+    """The sources of the `# SKIPPED` lines. With `unreadable_only` the windows of comments and pull requests are
+    left out (a `resume` window drops the whole RESUME line of its pull request, so that one stays)."""
+    found = set()
+    for line in lines:
+        if not line.startswith("# SKIPPED "):
+            continue
+        source = line[len("# SKIPPED "):].split(":")[0].strip()
+        if not (unreadable_only and source in ("comments", "pull-requests") and window(line)):
+            found.add(source)
+    return found
 
 
 def incomplete(lines):
     if skipped_sources(lines) & {"account", "plan"}:
         return True
-    for line in lines:
-        if not line.startswith("# SKIPPED comments:"):
-            continue
-        # "of N" with N <= 100 means comments came back as null: not the plain window (as in has-work.py)
-        window = re.search(r"only the newest 100 of (\d+) comments", line)
-        if not window or int(window.group(1)) <= 100:
-            return True
-    return False
+    # "of N" with N <= 100 means comments came back as null: not the plain window (as in has-work.py)
+    return any(line.startswith("# SKIPPED comments:") and not window(line) for line in lines)
 
 
 def compared(lines):
@@ -135,7 +150,7 @@ def compared(lines):
 
 def wrote(before, after):
     old, new = compared(before), compared(after)
-    old_skipped, new_skipped = skipped_sources(before), skipped_sources(after)
+    old_skipped, new_skipped = skipped_sources(before, unreadable_only=True), skipped_sources(after)
     for key in old.keys() | new.keys():
         if key in old and key in new:
             if old[key] != new[key]:
@@ -155,17 +170,6 @@ def open_count(lines):
     if stop and stop[2] == current_plan_id(lines) and stop[3].isdigit() and stop[5] == "-":
         return int(stop[3])
     return 0
-
-
-def waiting_pr(lines):
-    """True when an own PR carries an unanswered stop marker on its current head, whatever its reason."""
-    for fields in (line.split("\t") for line in lines):
-        if fields[0] != "RESUME":
-            continue
-        head, marker, answered = fields[2], fields[7], fields[9]
-        if marker != "-" and answered == "-" and (head.startswith(marker) or marker.startswith(head)):
-            return True
-    return False
 
 
 def exemption(lines, not_taken):
@@ -189,7 +193,7 @@ def exemption(lines, not_taken):
         return "questions-open"
     if has_work.parked(lines):
         return "parked"
-    if waiting_pr(lines):
+    if has_work.resume_state(issue[1].split("#")[0], lines) == "waiting":
         return "waiting-pr"
     if has_work.foreign_line(lines):
         return "foreign"
@@ -228,7 +232,11 @@ def main(argv):
     if args.not_taken and args.before is not None:
         parser.error("--not-taken is for an issue for which nothing was spawned: no --before")
     before = None if args.before is None else read(args.before)
-    print("\t".join(decide(before, read(args.read), args.agent, args.not_taken)))
+    try:
+        decision = decide(before, read(args.read), args.agent, args.not_taken)
+    except has_work.Failure as failure:
+        die(str(failure))
+    print("\t".join(decision))
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 """Tests of run-marker.py: whether the orchestrate-issue session posts a run marker, a reset marker or nothing.
 
-No network and no `gh`: the script only reads saved issue-context.py outputs, written by hand here. It is loaded by
-path (its name has a hyphen); the argument tests run it as a program. Run from the repository root:
+No network and no `gh`: the saved issue-context.py outputs are written by hand here, and the one `gh` read of the
+script (checks_green() of has-work.py) is stubbed. It is loaded by path (its name has a hyphen); the argument tests
+run it as a program. Run from the repository root:
 python3 -m unittest discover -s tests
 """
 import importlib.util
@@ -148,6 +149,31 @@ class SkippedSourceTest(unittest.TestCase):
         before = out(plan(), "# SKIPPED pushed: boom", pushed())
         self.assertEqual(ran(before, out(plan())), ("NONE", "result"))
 
+    def test_window_in_the_before_read_does_not_hide_a_new_line(self):
+        comments = "# SKIPPED comments: only the newest 100 of 150 comments were searched for mentions"
+        refs = "# SKIPPED pull-requests: only the newest 100 of 150 cross-references were read"
+        closing = "# SKIPPED pull-requests: only the newest 100 of 101 pull requests that close the issue were read"
+        cases = {
+            "first plan": (comments, [], [plan()]),
+            "first questions": (comments, [], [questions()]),
+            "new PR": (refs, [plan()], [plan(), pr(), resume()]),
+            "new closing PR": (closing, [plan()], [plan(), pr()]),
+        }
+        for name, (skipped, old, new) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(ran(out(*old, skipped), out(*new, skipped)), ("NONE", "result"))
+
+    def test_line_that_left_the_window_counts_as_unchanged(self):
+        before = out(plan(), questions("answered"))
+        after = out(plan(), "# SKIPPED comments: only the newest 100 of 101 comments were searched for mentions")
+        self.assertEqual(ran(before, after), MARKED)
+
+    def test_null_items_and_a_resume_window_still_excuse_the_before_read(self):
+        nulls = out(plan(), "# SKIPPED pull-requests: only the newest 100 of 3 cross-references were read")
+        self.assertEqual(ran(nulls, out(plan(), pr())), MARKED)
+        long_pr = out(plan(), "# SKIPPED resume: #9: only the newest 100 of 150 comments were read")
+        self.assertEqual(ran(long_pr, out(plan(), resume())), MARKED)
+
     def test_changed_line_is_a_write_even_with_a_skipped_source(self):
         before = out(plan(), pushed())
         after = out(plan(), pushed(head=OTHER_HEAD), "# SKIPPED pushed: other branch")
@@ -220,12 +246,42 @@ class ExemptionTest(unittest.TestCase):
         self.check(read, "parked")
         self.counted_after_a_run(read)
 
-    def test_own_pr_waiting_whatever_the_reason(self):
-        for reason in ("review", "conflict", "pending-check"):
+    def stub_checks(self, green):
+        calls = []
+
+        def checks_green(repo, pull):
+            calls.append((repo, pull))
+            return green
+
+        original = RUN_MARKER.has_work.checks_green
+        RUN_MARKER.has_work.checks_green = checks_green
+        self.addCleanup(setattr, RUN_MARKER.has_work, "checks_green", original)
+        return calls
+
+    def test_own_pr_waiting_for_a_person(self):
+        calls = self.stub_checks(True)
+        for reason in ("review", "conflict"):
             with self.subTest(reason):
                 read = out(plan(), resume(marker=HEAD[:12], reason=reason))
                 self.check(read, "waiting-pr")
                 self.counted_after_a_run(read)
+        self.assertEqual(calls, [])
+
+    def test_own_pr_waiting_for_checks(self):
+        calls = self.stub_checks(False)
+        read = out(plan(), resume(marker=HEAD, reason="pending-check"))
+        self.check(read, "waiting-pr")
+        self.assertEqual(calls, [("o/r", "#9")])
+
+    def test_pending_check_pr_with_green_checks_is_counted(self):
+        self.stub_checks(True)
+        self.assertEqual(alone(out(plan(), resume(marker=HEAD, reason="pending-check")))[0], "MARK")
+
+    def test_conflicting_pending_check_pr_is_counted_without_reading_checks(self):
+        calls = self.stub_checks(False)
+        read = out(plan(), resume(marker=HEAD, reason="pending-check", mergeable="conflicting"))
+        self.assertEqual(alone(read)[0], "MARK")
+        self.assertEqual(calls, [])
 
     def test_answered_or_outdated_stop_marker_is_counted(self):
         for read in (
@@ -319,6 +375,16 @@ class CommandTest(unittest.TestCase):
     def test_not_taken(self):
         done = self.call("--not-taken", self.save("only", out(plan())))
         self.assertEqual((done.returncode, done.stdout), (0, "NONE\tnot-taken\n"))
+
+    def test_unreadable_checks_exit_2_without_output(self):
+        path = self.save("only", out(plan(), resume(marker=HEAD, reason="pending-check")))
+        empty_path = self.dir / "bin"
+        empty_path.mkdir()  # no `gh` to be found
+        done = subprocess.run(
+            [sys.executable, str(SCRIPT), path], capture_output=True, text=True, env={"PATH": str(empty_path)},
+        )
+        self.assertEqual((done.returncode, done.stdout), (2, ""))
+        self.assertIn("gh not found", done.stderr)
 
     def test_errors_exit_2_without_output(self):
         good = self.save("good", out(plan()))
