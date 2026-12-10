@@ -35,7 +35,23 @@ counting either would reset the count after a run that left nothing. One excepti
 the line for a window (`only the newest 100 of <N>` comments or pull requests, N above 100) excuses nothing. The
 window holds the newest items, so a line that first shows up after the run was not hidden before: it is new.
 
-The attempt of a MARK is the RUNSTOP line's attempt plus 1 when that line names the current plan (`-` without
+`# SKIPPED permission` means the role of an author could not be read, and does not make a read incomplete. Of the
+compared fields, such a lookup can only lower these: PLAN to `stale unknown-commenter`, QUESTIONS to `open`, RESUME
+and FINISHSTOP answered to `-`, PR head and title to `-`. A difference in one of them is no write when the read that
+shows the lowered value has the line; in the other direction it counts, so an answer that the session posted during
+the run still shows when a lookup fails in the read after it. A new plan, questions comment, branch, pull request or
+verdict changes a field that needs no lookup and always shows. Two writes are lost, because they change only a field
+that a failed lookup could have changed too:
+  - an answer posted during the run while the read before it has the line;
+  - a stop marker or finish marker that the worker writes again with the same head, reason and attempt after an
+    answered one (only `answered` goes back to `-`), while the read before or after the run has the line.
+The RUNSTOP line's answered field also comes from a role lookup and is taken as it is (#473).
+The plan a MARK or RESET names, and the count it continues, is counted_plan() of has-work.py: in a read with the
+line, a plan that is `stale unknown-commenter` counts as current, unless the RUNSTOP line says `-` (the commenter
+may be a writer), which then stays, or the read has questions newer than the plan (then `-`). The hold of
+has-work.py uses the same function, so an issue is still held at the limit while a lookup keeps failing.
+
+The attempt of a MARK is the RUNSTOP line's attempt plus 1 when that line names that plan (`-` without
 one) and is not answered, else 1. A RESET needs such a RUNSTOP line with attempt 1 or more and an open issue.
 
 After a spawned run no exemption applies: an exempt state is one in which nothing is spawned, so after a run it
@@ -65,6 +81,14 @@ SOURCES = {
 # field counts of the lines that are compared; a line of another shape ends the run instead of being ignored
 FIELDS = {"ISSUE": 7, "PR": 6, "QUESTIONS": 4, "PLAN": 7, "RESUME": 10, "PUSHED": 5, "FINISHSTOP": 7, "RUNSTOP": 6}
 RESUME_MERGEABLE = 4
+# per kind of line the fields that a failed role lookup lowers: {field index: (index to look at, lowered value)}
+LOWERED = {
+    "PR": {4: (4, "-"), 5: (5, "-")},
+    "QUESTIONS": {3: (3, "open")},
+    "PLAN": {4: (5, "unknown-commenter"), 5: (5, "unknown-commenter")},
+    "RESUME": {9: (9, "-")},
+    "FINISHSTOP": {6: (6, "-")},
+}
 
 
 def load_has_work():
@@ -131,6 +155,10 @@ def incomplete(lines):
     return any(line.startswith("# SKIPPED comments:") and not window(line) for line in lines)
 
 
+def role_unread(lines):
+    return "permission" in skipped_sources(lines)
+
+
 def compared(lines):
     """{(kind, item): fields} for the lines that show a write."""
     found = {}
@@ -141,33 +169,42 @@ def compared(lines):
             found[(kind, "")] = [fields[2]]
         elif kind in ("QUESTIONS", "PLAN"):
             found[(kind, "")] = fields
-        elif kind in ("PR", "PUSHED", "FINISHSTOP"):
+        elif kind in ("PR", "PUSHED", "FINISHSTOP", "RESUME"):
             found[(kind, fields[1])] = fields
-        elif kind == "RESUME":
-            found[(kind, fields[1])] = fields[:RESUME_MERGEABLE] + fields[RESUME_MERGEABLE + 1:]
     return found
+
+
+def changed(kind, old, new, old_unread, new_unread):
+    """True when two lines of the same item differ in a way that shows a write. `old_unread` and `new_unread` say
+    whether a role lookup failed in that read."""
+    for index, (was, now) in enumerate(zip(old, new)):
+        if was == now or (kind == "RESUME" and index == RESUME_MERGEABLE):
+            continue
+        if index in LOWERED.get(kind, {}):
+            at, lowered = LOWERED[kind][index]
+            if (old_unread and old[at] == lowered) or (new_unread and new[at] == lowered):
+                continue
+        return True
+    return False
 
 
 def wrote(before, after):
     old, new = compared(before), compared(after)
+    old_unread, new_unread = role_unread(before), role_unread(after)
     old_skipped, new_skipped = skipped_sources(before, unreadable_only=True), skipped_sources(after)
     for key in old.keys() | new.keys():
         if key in old and key in new:
-            if old[key] != new[key]:
+            if changed(key[0], old[key], new[key], old_unread, new_unread):
                 return True
         elif not SOURCES.get(key[0], set()) & (new_skipped if key in old else old_skipped):
             return True
     return False
 
 
-def current_plan_id(lines):
-    return has_work.current_plan(lines)[0] or "-"
-
-
 def open_count(lines):
-    """The attempt of the RUNSTOP line that still counts (current plan, not answered), else 0."""
+    """The attempt of the RUNSTOP line that still counts (plan of counted_plan(), not answered), else 0."""
     stop = first(lines, "RUNSTOP")
-    if stop and stop[2] == current_plan_id(lines) and stop[3].isdigit() and stop[5] == "-":
+    if stop and stop[2] == has_work.counted_plan(lines) and stop[3].isdigit() and stop[5] == "-":
         return int(stop[3])
     return 0
 
@@ -203,7 +240,7 @@ def exemption(lines, not_taken):
 def mark(lines, reason):
     attempt = open_count(lines) + 1
     hold = "hold" if attempt >= has_work.RUN_LIMIT else "-"
-    return ("MARK", current_plan_id(lines), str(attempt), reason, hold)
+    return ("MARK", has_work.counted_plan(lines), str(attempt), reason, hold)
 
 
 def decide(before, after, agent=None, not_taken=False):
@@ -216,7 +253,7 @@ def decide(before, after, agent=None, not_taken=False):
     if not wrote(before, after):
         return mark(after, agent)
     if first(after, "ISSUE")[2] == "open" and open_count(after) >= 1:
-        return ("RESET", current_plan_id(after))
+        return ("RESET", has_work.counted_plan(after))
     return ("NONE", "result")
 
 

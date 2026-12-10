@@ -50,12 +50,14 @@ recognised Nx update issue (first rule) is read with `issue-context.py` (work-is
     `parked` is then false because there is no `PLAN … current` line (a stale plan makes the issue a hit again: the session sends the planner, which asks the owner before it adopts a branch with such a marker)
   - an issue that is held back: a `RUNSTOP` line (the run marker the `orchestrate-issue` session writes after a run
     that left no write on GitHub) with attempt 3 or more, not `answered`, whose plan field is the id of the
-    `PLAN … current` line (or `-` when there is no such line): no hit, the third run in a row without result has
+    `PLAN … current` line (or `-` when there is no such line; the one exception is below): no hit, the third run in a row without result has
     happened (after a run with a result the session writes a marker with attempt 0, which resets the count).
     Attempts 1 and 2 are a hit (the retry). A later comment without a marker by ACCOUNT or an account with write
     access (`answered`) or a different current plan id makes it a hit again; so does a plan named by the marker
-    that is no longer current (stale, for example after an edit of the issue text or a comment by an author whose
-    permission cannot be read). A stop after a PR exists with a
+    that is no longer current (stale, for example after an edit of the issue text). A plan that is stale because
+    the role of a later commenter cannot be read (`unknown-commenter` with `# SKIPPED permission`, and no
+    questions newer than the plan) does not release a hold, whether the marker names that plan or `-`
+    (`counted_plan`). A stop after a PR exists with a
     stop marker is decided by the `RESUME` rule (the session writes no run marker for an own PR waiting for a person
     or for checks); an own PR whose runs left no write and no stop marker (`RESUME … unknown`) is held from the
     third run too, and a push does not release it
@@ -98,8 +100,9 @@ Exit codes, as systemd.service(5) reads them for ExecCondition=:
        of a thread of more than 100 comments: the window cut itself loses nothing (the newest 100 hold
        the newest questions and every answer after them), but a comment that GitHub returned as null
        inside that window is not seen, so the check can then report a hit or a wait that the session
-       would decide the other way. `# SKIPPED permission` only ever leaves `open` where an answer
-       might exist, as the session reads it. Neither fails the check on its own. The reason is on stderr, nothing on stdout. Every `gh` call is given 60
+       would decide the other way. `# SKIPPED permission` leaves `open` where an answer
+       might exist, as the session reads it, and keeps a hold that a stale plan would release
+       (counted_plan). Neither fails the check on its own. The reason is on stderr, nothing on stdout. Every `gh` call is given 60
        seconds, the `issue-context.py` call 600 (it makes one role lookup per commenter).
        A script that systemd cannot start at all (path missing, `python3` not on the unit's PATH) is
        not 255: systemd skips the unit, see scheduling.md
@@ -367,16 +370,47 @@ def parked(lines):
 RUN_LIMIT = 3
 
 
+def counted_plan(lines):
+    """The id of the plan a count of runs without result belongs to, or `-`: the plan of the `PLAN … current` line.
+
+    A plan that is `stale unknown-commenter` in an output with `# SKIPPED permission` may be either: current (the
+    commenter has no write access) or stale by that comment (the commenter is a writer, `owner-comment` with a
+    working lookup, and the count is on `-`). The count then follows the marker that is there: `-` when the RUNSTOP
+    line says `-` (issue-context.py prints such a line next to a plan only when the marker came after the plan),
+    else the plan id. So a read with a failed lookup keeps the hold and the count that are there. With questions newer
+    than the plan it is `-`: issue-context.py names unknown-commenter first, so such a plan is stale either way.
+
+    It does not cover a writer whose lookup works again: a count built while it failed names the plan id, and a
+    working read says `-`, so that hold is released once and the count starts again. A writer whose lookup works
+    before every run and fails after it is never held, because each run writes the plan id and the next read looks
+    for `-`.
+
+    The hold below and run-marker.py both use this, so the marker that is written is one the hold finds again while
+    the lookup keeps failing."""
+    current = current_plan(lines)[0]
+    if current:
+        return current
+    if not any(line.startswith("# SKIPPED permission:") for line in lines):
+        return "-"
+    found = {fields[0]: fields for fields in (line.split("\t") for line in lines)}
+    plan, questions, stop = found.get("PLAN"), found.get("QUESTIONS"), found.get("RUNSTOP")
+    if stop and len(stop) == 6 and stop[2] == "-":
+        return "-"
+    if plan and len(plan) == 7 and plan[4:6] == ["stale", "unknown-commenter"]:
+        if not (questions and len(questions) == 4 and questions[2] > plan[2]):
+            return plan[1]
+    return "-"
+
+
 def held(lines):
     """True when the output has a RUNSTOP line (6 fields) with attempt 3 or more that is not answered and whose plan
-    field is the id of the `PLAN … current` line, or `-` when there is no such line: the third run in a row of the
-    issue on this plan ended without a write on GitHub and nobody has acted since. A marker that names a plan that
-    is no longer current does not match."""
-    plan, _adopted = current_plan(lines)
+    field is counted_plan(): the third run in a row of the issue on this plan ended without a write on GitHub and
+    nobody has acted since. A marker that names any other plan does not match."""
+    plan = counted_plan(lines)
     for line in lines:
         stop = line.split("\t")
         if (
-            stop[0] == "RUNSTOP" and len(stop) == 6 and stop[2] == (plan or "-")
+            stop[0] == "RUNSTOP" and len(stop) == 6 and stop[2] == plan
             and stop[3].isdigit() and int(stop[3]) >= RUN_LIMIT and stop[5] == "-"
         ):
             return True

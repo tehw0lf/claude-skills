@@ -6,6 +6,7 @@ run it as a program. Run from the repository root:
 python3 -m unittest discover -s tests
 """
 import importlib.util
+import itertools
 import subprocess
 import sys
 import tempfile
@@ -39,12 +40,12 @@ def pr(number="#9", state="open", head="fix/7-x"):
     return line("PR", number, state, "closes", head, "fix: x")
 
 
-def questions(state="open", cid=50):
-    return line("QUESTIONS", cid, "2026-12-01T10:00:00Z", state)
+def questions(state="open", cid=50, created="2026-12-01T10:00:00Z"):
+    return line("QUESTIONS", cid, created, state)
 
 
-def plan(cid=100, state="current", adopted="-"):
-    return line("PLAN", cid, "2026-12-01T10:00:00Z", "c" * 40, state, "-", adopted)
+def plan(cid=100, state="current", adopted="-", reason="-"):
+    return line("PLAN", cid, "2026-12-01T10:00:00Z", "c" * 40, state, reason, adopted)
 
 
 def resume(head=HEAD, plan_id=100, mergeable="mergeable", verdicts=0, marker="-", reason="-", answered="-"):
@@ -178,6 +179,184 @@ class SkippedSourceTest(unittest.TestCase):
         before = out(plan(), pushed())
         after = out(plan(), pushed(head=OTHER_HEAD), "# SKIPPED pushed: other branch")
         self.assertEqual(ran(before, after), ("NONE", "result"))
+
+
+NO_ROLE = "# SKIPPED permission: someone: HTTP 502"
+UNKNOWN = plan(state="stale", reason="unknown-commenter")
+
+
+class SkippedPermissionTest(unittest.TestCase):
+    """A role that cannot be read changes some fields in that read alone. A run's writes show in fields that need no
+    lookup, except the cases in test_writes_that_a_failed_lookup_hides."""
+
+    def test_lookup_failed_before_the_run(self):
+        before = out(UNKNOWN, run_stop(2), NO_ROLE)
+        self.assertEqual(ran(before, out(plan(), run_stop(2))), ("MARK", "100", "3", "worker", "hold"))
+
+    def test_lookup_failed_after_the_run(self):
+        after = out(UNKNOWN, run_stop(2), NO_ROLE)
+        self.assertEqual(ran(out(plan(), run_stop(2)), after), ("MARK", "100", "3", "worker", "hold"))
+
+    def test_lookup_failed_in_the_single_read(self):
+        self.assertEqual(alone(out(UNKNOWN, run_stop(2), NO_ROLE)), ("MARK", "100", "3", "session", "hold"))
+
+    # (the line as a failed lookup shows it, the line as it is)
+    LOWERED = {
+        "QUESTIONS state": (questions("open"), questions("answered")),
+        "PR head and title": (line("PR", "#9", "open", "closes", "-", "-"), pr()),
+        "RESUME answered": (resume(marker=HEAD, reason="review"),
+                            resume(marker=HEAD, reason="review", answered="answered")),
+        "FINISHSTOP answered": (finish_stop(1), finish_stop(1, answered="answered")),
+    }
+
+    def test_values_lowered_by_a_failed_lookup_are_no_write(self):
+        for name, (lowered, full) in self.LOWERED.items():
+            with self.subTest(name):
+                failed = out(plan(), lowered, NO_ROLE)
+                complete = out(plan(), full)
+                self.assertEqual(ran(failed, complete), MARKED, "failed before")
+                self.assertEqual(ran(complete, failed), MARKED, "failed after")
+
+    def test_a_change_the_failed_lookup_cannot_explain_is_a_write(self):
+        # the read that shows the lowered value read every role, so the other value is new
+        for name, (lowered, full) in self.LOWERED.items():
+            with self.subTest(name):
+                self.assertEqual(ran(out(plan(), lowered), out(plan(), full, NO_ROLE)), ("NONE", "result"), "raised")
+                self.assertEqual(ran(out(plan(), full, NO_ROLE), out(plan(), lowered)), ("NONE", "result"), "lowered")
+
+    def test_answer_posted_by_the_session_resets_although_a_later_lookup_fails(self):
+        before = out(questions("open"), run_stop(1, plan_id="-"))
+        after = out(questions("answered"), run_stop(1, plan_id="-"), NO_ROLE)
+        self.assertEqual(ran(before, after, "planner"), ("RESET", "-"))
+
+    def test_writes_of_the_run_still_count(self):
+        cases = {
+            "new plan": ([plan(100)], [plan(101)]),
+            "new questions": ([plan(), questions(cid=50)], [plan(), questions(cid=51)]),
+            "RESUME head": ([plan(), resume()], [plan(), resume(head=OTHER_HEAD)]),
+            "verdict": ([plan(), resume()], [plan(), resume(verdicts=1)]),
+            "pushed branch": ([plan()], [plan(), pushed()]),
+            "PR state": ([plan(), pr()], [plan(), pr(state="merged")]),
+        }
+        for name, (old, new) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(ran(out(*old, NO_ROLE), out(*new)), ("NONE", "result"))
+        self.assertEqual(ran(out(plan(), NO_ROLE), out(plan(), state="closed")), ("NONE", "result"))
+
+    def test_writes_that_a_failed_lookup_hides(self):
+        # known and accepted: these change only a field that the failed lookup could have changed too
+        answered = resume(marker=HEAD, reason="blocking", answered="answered")
+        rewritten = resume(marker=HEAD, reason="blocking")
+        cases = {
+            "stop marker written again": (out(plan(), answered), out(plan(), rewritten, NO_ROLE)),
+            "finish marker written again": (
+                out(plan(), finish_stop(1, answered="answered")), out(plan(), finish_stop(1), NO_ROLE),
+            ),
+            "finish marker written again, answer hidden in the read before": (
+                out(plan(), finish_stop(1), NO_ROLE), out(plan(), finish_stop(1)),
+            ),
+            "stop marker written again, answer hidden in the read before": (
+                out(plan(), rewritten, NO_ROLE), out(plan(), rewritten),
+            ),
+            "answer posted after a read with the line": (
+                out(plan(), questions("open"), NO_ROLE), out(plan(), questions("answered")),
+            ),
+        }
+        for name, (before, after) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(ran(before, after), MARKED)
+
+    def test_hold_engages_while_the_lookup_keeps_failing(self):
+        # every read has the failed lookup; each marker is fed back as the next run's RUNSTOP line
+        stop = []
+        for attempt in (1, 2, 3):
+            read = out(UNKNOWN, *stop, NO_ROLE)
+            self.assertFalse(RUN_MARKER.has_work.held(read), f"before run {attempt}")
+            marked = ran(read, list(read), "planner")
+            self.assertEqual(marked[:3], ("MARK", "100", str(attempt)))
+            stop = [run_stop(int(marked[2]), plan_id=marked[1])]
+        held = out(UNKNOWN, *stop, NO_ROLE)
+        self.assertTrue(RUN_MARKER.has_work.held(held))
+        self.assertEqual(alone(held), ("NONE", "held"))
+
+    def test_hold_follows_the_counted_plan(self):
+        held = RUN_MARKER.has_work.held
+        self.assertTrue(held(out(plan(), run_stop(3))), "the lookup works again")
+        newer = questions("open", created="2026-12-01T11:00:00Z")
+        for name, read in {
+            "no skipped line": out(UNKNOWN, run_stop(3)),
+            "newer questions": out(UNKNOWN, newer, run_stop(3), NO_ROLE),
+            "owner comment": out(plan(state="stale", reason="owner-comment"), run_stop(3), NO_ROLE),
+            "issue edited": out(plan(state="stale", reason="issue-edited"), run_stop(3), NO_ROLE),
+        }.items():
+            with self.subTest(name):
+                self.assertFalse(held(read))
+
+    def test_writer_whose_lookup_fails_neither_releases_the_hold_nor_restarts_the_count(self):
+        # with a working lookup the plan is stale by the writer's comment, so the markers say plan=-
+        held = RUN_MARKER.has_work.held
+        self.assertTrue(held(out(UNKNOWN, run_stop(3, plan_id="-"), NO_ROLE)))
+        read = out(UNKNOWN, run_stop(2, plan_id="-"), NO_ROLE)
+        self.assertEqual(ran(read, list(read), "planner"), ("MARK", "-", "3", "planner", "hold"))
+
+    def spawns(self, working, pattern):
+        """How many ticks start a run that leaves nothing, over a pattern of failed (True) and working lookups.
+        One outcome per tick: the reads before and after the run see the same. Each marker is fed back; `working`
+        is the PLAN line a working lookup prints."""
+        stop, count = [], 0
+        for failed in pattern:
+            read = out(UNKNOWN, *stop, NO_ROLE) if failed else out(working, *stop)
+            if RUN_MARKER.has_work.held(read):
+                continue
+            marked = ran(read, list(read), "planner")
+            self.assertEqual(marked[0], "MARK")
+            stop, count = [run_stop(int(marked[2]), plan_id=marked[1])], count + 1
+        return count
+
+    def test_the_hold_engages_when_each_tick_has_one_lookup_outcome(self):
+        stale = plan(state="stale", reason="owner-comment")
+        # a commenter without write access: the plan is current, three runs and then held.
+        # a writer: at most one release, when a lookup works again after a count that was built without it
+        for name, working, most in (("not a writer", plan(), 3), ("writer", stale, 6)):
+            with self.subTest(name):
+                worst = max(self.spawns(working, pattern) for pattern in itertools.product((True, False), repeat=10))
+                self.assertEqual(worst, most)
+
+    def test_writer_whose_lookup_fails_only_after_each_run_is_not_held(self):
+        # known: the marker names the plan id, and the next read with a working lookup looks for plan=-
+        stale = plan(state="stale", reason="owner-comment")
+        stop = []
+        for _tick in range(5):
+            before = out(stale, *stop)
+            self.assertFalse(RUN_MARKER.has_work.held(before))
+            marked = ran(before, out(UNKNOWN, *stop, NO_ROLE), "planner")
+            self.assertEqual(marked[:2], ("MARK", "100"))
+            stop = [run_stop(int(marked[2]), plan_id=marked[1])]
+
+    def test_reset_under_a_failed_lookup_names_the_plan(self):
+        after = out(UNKNOWN, run_stop(2), pushed(), NO_ROLE)
+        self.assertEqual(ran(out(plan(), run_stop(2)), after), ("RESET", "100"))
+
+    def test_without_the_line_those_changes_are_writes(self):
+        self.assertEqual(ran(out(plan(), questions("open")), out(plan(), questions("answered"))), ("NONE", "result"))
+        stale = plan(state="stale", reason="owner-comment")
+        self.assertEqual(ran(out(plan()), out(stale)), ("NONE", "result"))
+
+    def test_plans_that_are_not_taken_as_current(self):
+        newer = questions("open", created="2026-12-01T11:00:00Z")
+        cases = {
+            "no skipped line": out(UNKNOWN),
+            "newer questions": out(UNKNOWN, newer, NO_ROLE),
+            "owner comment": out(plan(state="stale", reason="owner-comment"), NO_ROLE),
+            "issue edited": out(plan(state="stale", reason="issue-edited"), NO_ROLE),
+        }
+        for name, read in cases.items():
+            with self.subTest(name):
+                self.assertEqual(alone(read)[:2], ("MARK", "-"))
+
+    def test_older_questions_do_not_make_the_plan_stale(self):
+        older = questions("answered", created="2026-12-01T09:00:00Z")
+        self.assertEqual(alone(out(older, UNKNOWN, NO_ROLE))[:2], ("MARK", "100"))
 
 
 class IncompleteReadTest(unittest.TestCase):
