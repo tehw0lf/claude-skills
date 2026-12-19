@@ -321,12 +321,28 @@ class Renamed(unittest.TestCase):
             "setext of the first level": "[1.0.1]\n=====\n",
             "indented": "  ## [1.0.1]\n",
             "bold": "**1.0.1**\n",
+            "bold with a date": "**[1.0.1]** - 2026-01-02\n",
+            "underscores": "__1.0.1__ (2026-01-02)\n",
             "html": "<h2>1.0.1</h2>\n",
         }.items():
             with self.subTest(name):
                 text, reason = module.rename(log(), log(f"{heading}\n- mine\n\n"), "1.0.1", "1.0.2")
                 self.assertIsNone(text)
                 self.assertIn("a form that is not renamed", reason)
+
+    def test_lines_that_are_no_heading(self):
+        for name, entry in {
+            "bold label with a link": f"**Full Changelog**: {URL}v1.0.0...v1.0.1\n",
+            "bold label": "**Note:** run the 1.0.1 migration\n",
+            "underscores": "__init__ reports 1.0.1 now\n",
+            "list item above a break": "- pin x to 1.0.1\n---\n",
+            "code in a list": "- run\n\n      # 1.0.1\n",
+        }.items():
+            with self.subTest(name):
+                self.check(log(), log(section("1.0.1", entry)), log(section("1.0.2", entry)))
+            with self.subTest(name, section=False):
+                head = HEAD + "## [Unreleased]\n\n"
+                self.check(log(head=head), log(head=head + entry + "\n"), None)
 
     def test_refused_versions(self):
         for version, new, wanted in (("1.0.1", "1.0.1", "not above"), ("1.0.1", "1.0.0", "not above"),

@@ -58,9 +58,12 @@ Output, one tab-separated line on stdout:
              exit 1; the file is untouched
 Exit 2 as above (also for a base ref that contains `'` or starts with `"`).
 
-A section is recognised by a `#` heading in the first column. A line that names <version> and that the head
-adds as an indented `#` heading, a setext heading, a bold line or an HTML heading is REFUSED; a section
-introduced in any other way is not recognised and keeps its version.
+A section is recognised by a `#` heading in the first column. The head is REFUSED when it adds a line that
+names <version> and is one of these: a `#` heading indented by one to three spaces; a line that is bold
+(`**` or `__`) from start to end, a date may follow; a line that starts with an HTML heading tag; an
+unindented line, no list item or quote, directly above a `===` or `---` line (setext). A section introduced
+in any other way (also a setext heading with the version on an earlier line) is not recognised and keeps its
+version.
 
 The renamed text is the head's text with the section's heading and the link references changed, nothing else:
 the added reference gets <new-version> in its label and target and <version> in place of the other version
@@ -91,8 +94,12 @@ VERSION = re.compile(r"\d+\.\d+\.\d+")
 ANY_VERSION = re.compile(r"(?<![0-9])(?<![0-9]\.)\d+\.\d+\.\d+(?![0-9A-Za-z]|\.[0-9]|[-+][0-9A-Za-z])")
 HEADING = re.compile(r"(#{1,6})[ \t]")
 REFERENCE = re.compile(r"\[([^\]]+)\]:[ \t]*(\S.*?)\s*$")
-# what --rename does not rewrite but reads as a heading: an indented `#` heading, a bold line, an HTML heading
-OTHER_HEADING = re.compile(r"[ \t]+#{1,6}[ \t]|[ \t]*(\*\*|__|<[hH][1-6])")
+# what --rename does not rewrite but reads as a heading: an indented `#` heading, a line that is bold from start
+# to end (a date may follow), an HTML heading, and the title of a setext heading (not indented, no list or quote)
+OTHER_HEADING = re.compile(
+    r" {1,3}#{1,6}[ \t]|[ \t]*<[hH][1-6]"
+    r"|[ \t]*(\*\*|__)(?:(?!\1).)+\1(?:[ \t]*[-\u2013\u2014(/:]?[ \t]*\d{4}-\d{2}-\d{2}\)?)?[ \t]*$")
+NOT_A_TITLE = re.compile(r"[ \t]|[-*+>][ \t]|\d+[.)][ \t]")
 UNDERLINE = re.compile(r" {0,3}(=+|-+)[ \t]*\r?\n?$")
 
 
@@ -327,7 +334,8 @@ def other_headings(body, version):
     """The lines that name <version> as a heading of a form that is not rewritten (setext included)."""
     return Counter(line.rstrip("\r\n") for line, below in zip(body, body[1:] + [""])
                    if names(line, version) and not level(line)
-                   and (OTHER_HEADING.match(line) or UNDERLINE.match(below)))
+                   and (OTHER_HEADING.match(line.rstrip("\r\n"))
+                        or UNDERLINE.match(below) and not NOT_A_TITLE.match(line)))
 
 
 def renamed(base, head, version, new):
