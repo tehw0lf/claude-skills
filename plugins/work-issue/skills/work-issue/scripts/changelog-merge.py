@@ -29,7 +29,8 @@ above the default branch's section, its heading renamed to <new-version>. It is 
     `[Unreleased]` compare line). The PR's added reference goes above the default branch's one with
     its version replaced by the new one and the start version by the base's; a moved reference takes
     the default branch's line with the base version replaced by the new one.
-Every other difference is refused.
+Every other difference is refused, except two of formatting, which resolve and are not carried over from the
+pull request: a final newline it added or removed, and changed spacing in a reference line it moves.
 """
 import re
 import subprocess
