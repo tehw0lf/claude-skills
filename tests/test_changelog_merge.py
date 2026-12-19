@@ -1,6 +1,6 @@
-"""changelog-merge.py: the resolution of a CHANGELOG conflict of new version sections.
+"""changelog-merge.py: the resolution of a CHANGELOG conflict of new version sections, and --rename.
 
-resolve() is called directly; two cases run the command line in a throwaway repository with the host's `git`.
+resolve() and rename() are called directly; some cases run the command line in a throwaway repository with the host's `git`.
 Run from the repository root: python3 -m unittest discover -s tests
 """
 import importlib.util
@@ -246,6 +246,76 @@ class SeveralBaseSections(unittest.TestCase):
                          log(section("1.0.1", "mine"), tail=refs("1.0.1")), ancestor)
 
 
+class Renamed(unittest.TestCase):
+    def check(self, base, head, expected):
+        self.assertEqual(module.rename(base, head, "1.0.1", "1.0.2"), (expected, None))
+
+    def test_one_section(self):
+        for above, date in (("", ""), ("## [Unreleased]\n\n", ""), ("", " - 2026-01-02")):
+            with self.subTest(above=above, date=date):
+                head = HEAD + above
+                self.check(log(head=head), log(section("1.0.1", "mine", date), head=head),
+                           log(section("1.0.2", "mine", date), head=head))
+
+    def test_link_references(self):
+        self.check(log(tail=refs("1.0.0")),
+                   log(section("1.0.1", "mine"), tail=refs("1.0.1", ("1.0.0", "1.0.1"))),
+                   log(section("1.0.2", "mine"), tail=refs("1.0.2", ("1.0.1", "1.0.2"))))
+
+    def test_prefixed_label_and_crlf_without_a_final_newline(self):
+        def text(version, *lines):
+            return "\r\n".join(["# Changelog", "", *lines, "## 1.0.0", "", "- old", "", *version])
+
+        old = f"[v1.0.0]:  {URL}v0.9.0...v1.0.0"
+        self.check(text([old]),
+                   text([f"[v1.0.1]:  {URL}v1.0.0...v1.0.1", old], "## 1.0.1", "", "- mine", ""),
+                   text([f"[v1.0.2]:  {URL}v1.0.1...v1.0.2", old], "## 1.0.2", "", "- mine", ""))
+
+    def test_nothing_to_rename(self):
+        for name, head in {
+            "equal": log(),
+            "older section edited": log().replace("- old\n", "- old\n- more\n"),
+        }.items():
+            with self.subTest(name):
+                self.check(log(), head, None)
+        with self.subTest("the base's own section"):
+            based = log(section("1.0.1", "theirs"))
+            self.check(based, based, None)
+
+    def test_refused(self):
+        mine = section("1.0.1", "mine")
+        old = ref("0.9.0", "1.0.0")
+        added = ref("1.0.0", "1.0.1")
+        based = log(tail=old)
+        for name, (base, head) in {
+            "the base has the heading": (log(section("1.0.1", "theirs")),
+                                         log(mine, section("1.0.1", "theirs"))),
+            "two new sections": (log(), log(mine, section("0.9.9", "other"))),
+            "an edit elsewhere": (log(), log(mine).replace("- old", "- changed")),
+            "below an older version": (log(), log() + mine),
+            "two versions in the heading": (log(), log(f"## [1.0.1] after 1.0.0\n\n- mine\n\n")),
+            "reference without a section": (based, log(tail=added + old)),
+            "reference for another version": (based, log(mine, tail=ref("1.0.0", "1.0.3") + old)),
+            "two references": (based, log(mine, tail=added + added.replace("[", "[v") + old)),
+            "reference changed": (based, log(mine, tail=added + old.replace("v0.9.0", "v0.8.0"))),
+            "reference removed": (based, log(mine, tail=added)),
+            "duplicate label": (based, log(mine, tail=added + added + old)),
+            "new label taken": (log(tail=ref("1.0.0", "1.0.2")),
+                                log(mine, tail=added + ref("1.0.0", "1.0.2"))),
+        }.items():
+            with self.subTest(name):
+                text, reason = module.rename(base, head, "1.0.1", "1.0.2")
+                self.assertIsNone(text)
+                self.assertTrue(reason)
+
+    def test_refused_versions(self):
+        for version, new in (("1.0.1", "1.0.1"), ("1.0.1", "1.0.0"), ("1.0.1", "1.0.2-rc.1"), ("v1.0.1", "1.0.2")):
+            with self.subTest(version=version, new=new):
+                text, reason = module.rename(log(), log(section("1.0.1", "mine")), version, new)
+                self.assertIsNone(text)
+                self.assertTrue(reason)
+
+
 class CommandLine(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -299,6 +369,44 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertTrue(done.stdout.startswith("REFUSED\tCHANGELOG.md\t"), done.stdout)
         self.assertEqual((self.root / "CHANGELOG.md").read_text(), conflicted)
+
+    def merged(self, mine):
+        """A `pr` branch that holds `main` and, where given, its own change of the changelog."""
+        self.git("init", "-q")
+        self.git("symbolic-ref", "HEAD", "refs/heads/main")
+        self.commit(log())
+        self.git("checkout", "-q", "-b", "pr")
+        if mine:
+            self.commit(mine)
+
+    def run_rename(self, *options):
+        done = subprocess.run([sys.executable, str(SCRIPT), "--rename", *options, "CHANGELOG.md",
+                               "main", "1.0.1", "1.0.2"],
+                              cwd=self.root, env=self.env, capture_output=True, text=True)
+        return done.returncode, done.stdout
+
+    def test_rename_check_then_write(self):
+        mine = log(section("1.0.1", "mine"))
+        self.merged(mine)
+        line = "RENAMED\tCHANGELOG.md\t1.0.1\t1.0.2\n"
+        self.assertEqual(self.run_rename("--check"), (0, line))
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), mine)
+        self.assertEqual(self.run_rename(), (0, line))
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), log(section("1.0.2", "mine")))
+
+    def test_rename_unchanged(self):
+        self.merged(None)
+        self.assertEqual(self.run_rename(), (0, "UNCHANGED\tCHANGELOG.md\n"))
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), log())
+
+    def test_rename_refuses_an_edited_file(self):
+        self.merged(log(section("1.0.1", "mine")))
+        edited = log(section("1.0.1", "mine"), section("0.9.9", "script"))
+        (self.root / "CHANGELOG.md").write_text(edited)
+        code, out = self.run_rename()
+        self.assertEqual(code, 1)
+        self.assertTrue(out.startswith("REFUSED\tCHANGELOG.md\t"), out)
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), edited)
 
 
 if __name__ == "__main__":
