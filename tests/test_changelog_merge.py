@@ -1,6 +1,6 @@
 """changelog-merge.py: the resolution of a CHANGELOG conflict of two new version sections.
 
-resolve() is called directly; one case runs the command line in a throwaway repository with the host's `git`.
+resolve() is called directly; two cases run the command line in a throwaway repository with the host's `git`.
 Run from the repository root: python3 -m unittest discover -s tests
 """
 import importlib.util
@@ -61,6 +61,22 @@ class Resolved(unittest.TestCase):
                    log(section("1.0.1", "theirs"), tail=tail("1.0.1", ("1.0.0", "1.0.1"))),
                    log(section("1.0.2", "mine"), section("1.0.1", "theirs"),
                        tail=tail("1.0.2", ("1.0.1", "1.0.2"), ("1.0.0", "1.0.1"))))
+
+    def test_crlf_line_endings_stay(self):
+        def crlf(text):
+            return text.replace("\n", "\r\n")
+
+        def tail(version):
+            return f"[{version}]: {URL}v1.0.0...v{version}\n"
+
+        old = f"[1.0.0]: {URL}v0.9.0...v1.0.0\n"
+        self.check(crlf(log(tail=old)),
+                   crlf(log(section("1.0.1", "mine"), tail=tail("1.0.1") + old)),
+                   crlf(log(section("1.0.1", "theirs"), tail=tail("1.0.1") + old)),
+                   crlf(log(section("1.0.2", "mine"), section("1.0.1", "theirs"),
+                            tail=f"[1.0.2]: {URL}v1.0.1...v1.0.2\n" + tail("1.0.1") + old)))
+        self.check(crlf(HEAD), crlf(HEAD + "## 1.0.1\n\n- mine\n"), crlf(HEAD + "## 1.0.1\n\n- theirs\n"),
+                   crlf(HEAD + "## 1.0.2\n\n- mine\n\n## 1.0.1\n\n- theirs\n"))
 
     def test_date_in_the_heading_is_kept(self):
         self.check(log(), log(section("1.0.1", "mine", " - 2026-01-02")), log(section("1.0.1", "theirs")),

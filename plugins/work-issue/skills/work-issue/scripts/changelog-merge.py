@@ -59,11 +59,15 @@ def replace(text, mapping):
     return re.sub(pattern, lambda match: mapping[match.group(0)], text)
 
 
+def ending(line):
+    return line[len(line.rstrip("\r\n")):]
+
+
 def split(text):
     """(body, tail): the tail starts at the first link reference of the trailing references and blanks."""
     lines = re.findall(r"[^\n]*\n|[^\n]+$", text)
     if lines and not lines[-1].endswith("\n"):
-        lines[-1] += "\n"
+        lines[-1] += "\r\n" if "\r\n" in text else "\n"
     start = len(lines)
     for index in range(len(lines) - 1, -1, -1):
         if REFERENCE.match(lines[index]):
@@ -163,7 +167,7 @@ def resolve_tail(ancestor, ours, theirs, start, pr, base, new):
             line = line.replace(base_refs[name][0], replace(base_refs[name][0], {base: new}))
         if pr_added and name == base_added:
             target = replace(pr_refs[pr_added][0], {pr: new, start: base})
-            result.append(f"[{replace(pr_added, {pr: new})}]: {target}\n")
+            result.append(f"[{replace(pr_added, {pr: new})}]: {target}{ending(line)}")
         result.append(line)
     return result
 
@@ -197,12 +201,12 @@ def merge(ancestor, ours, theirs, start, pr, base, new):
         raise Refused(f"the PR's heading also names {start}")
     block[0] = replace(block[0], {pr: new})
     if position == len(old_body) and block[-1].strip():
-        block.append("\n")
+        block.append(ending(block[-1]))
     # the default branch's body is old_body with its block at `position`
     body = base_body[:position] + block + base_body[position:]
     text = "".join(body + resolve_tail(old_tail, pr_tail, base_tail, start, pr, base, new))
     if theirs and not theirs.endswith("\n"):
-        text = text[:-1]
+        text = text.removesuffix("\n").removesuffix("\r")
     return text
 
 
