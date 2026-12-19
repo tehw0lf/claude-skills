@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Resolve a CHANGELOG conflict that consists of two newly added version sections.
+"""Resolve a CHANGELOG conflict of new version sections: one of the pull request, one or more of the default branch.
 
 usage: changelog-merge.py [--check] <path> <start-version> <pr-version> <base-version> <new-version>
 
@@ -17,18 +17,25 @@ Exit 2: usage error (also a path that contains `'` or starts with `"`). Any othe
 (git missing, the file not writable) is a Python traceback without one of the two lines.
 
 The resolved text is the default branch's file with the pull request's section inserted directly
-above the default branch's section, its heading renamed to <new-version>. It is accepted only when:
+above the default branch's topmost new section, its heading renamed to <new-version>. It is accepted
+only when:
   - all four versions are plain X.Y.Z, pr and base are above start, new is above base
   - each side inserted exactly one block at the same place of the merge base's text, in front of a
     heading of the same or a higher level or at the end; the block starts with a Markdown heading
-    that names that side's version and holds no other heading of the same or a higher level
+    that names that side's version and holds no heading of a higher level
+  - the pull request's block is one section: no other heading of its level. The default branch's
+    block may hold further headings of its level, one per section; each names exactly one plain X.Y.Z
+    version, above start and below the version of the heading above it (newest first)
   - the PR's heading does not also name the start version (an inline compare link would stay wrong)
-  - link references are read from the lines at the end of the file only. Each side may add one
-    reference for its own version (both or neither, with the same target apart from the versions)
-    and may move references from the start version to its own version (both the same ones, an
-    `[Unreleased]` compare line). The PR's added reference goes above the default branch's one with
-    its version replaced by the new one and the start version by the base's; a moved reference takes
-    the default branch's line with the base version replaced by the new one.
+  - link references are read from the lines at the end of the file only. The pull request may add one
+    reference for its version and the default branch one for each of its sections (labelled with the
+    version, with or without a leading `v`), both sides or neither. Each of the default branch's has
+    the pull request's target apart from the versions, where the version of the section below it (the
+    start version for the lowest) stands for the start version. Each side may move references from
+    the start version to its own version (both the same ones, an `[Unreleased]` compare line). The
+    PR's added reference goes above the default branch's one for the base version with its version
+    replaced by the new one and the start version by the base's; a moved reference takes the default
+    branch's line with the base version replaced by the new one.
 Every other difference is refused, except two of formatting, which resolve and are not carried over from the
 pull request: a final newline it added or removed, and changed spacing in a reference line it moves.
 """
@@ -37,6 +44,8 @@ import subprocess
 import sys
 
 VERSION = re.compile(r"\d+\.\d+\.\d+")
+# a plain X.Y.Z that is not part of a longer version, with the boundaries of token()
+ANY_VERSION = re.compile(r"(?<![0-9])(?<![0-9]\.)\d+\.\d+\.\d+(?![0-9A-Za-z]|\.[0-9]|[-+][0-9A-Za-z])")
 HEADING = re.compile(r"(#{1,6})[ \t]")
 REFERENCE = re.compile(r"\[([^\]]+)\]:[ \t]*(\S.*?)\s*$")
 
@@ -83,8 +92,34 @@ def level(line):
     return len(match.group(1)) if match else 0
 
 
-def inserted(ancestor, side, version, label):
-    """{position in the ancestor: the block} for every way <side> is the ancestor plus one section."""
+def number(version):
+    return tuple(map(int, version.split(".")))
+
+
+def section_versions(block, version, start):
+    """The versions of the block's sections, newest first, or None when the block is not accepted.
+
+    <version> is the one the first heading names. Without <start> the block is one section only.
+    """
+    depth = level(block[0])
+    found = [version]
+    for line in block[1:]:
+        if not 0 < level(line) <= depth:
+            continue
+        named = ANY_VERSION.findall(line)
+        if start is None or level(line) < depth or len(named) != 1:
+            return None
+        if not number(start) < number(named[0]) < number(found[-1]):
+            return None
+        found.append(named[0])
+    return found
+
+
+def inserted(ancestor, side, version, label, start=None):
+    """{position in the ancestor: (the block, its versions)} for every way <side> is the ancestor plus it.
+
+    The block is one section, or with <start> one or more (see section_versions()).
+    """
     size = len(side) - len(ancestor)
     if size <= 0:
         raise Refused(f"the {label} side did not add a section")
@@ -96,13 +131,15 @@ def inserted(ancestor, side, version, label):
         depth = level(block[0])
         if not depth or not names(block[0], version):
             continue
-        if any(0 < level(line) <= depth for line in block[1:]):
+        versions = section_versions(block, version, start)
+        if versions is None:
             continue
         if position < len(ancestor) and not 0 < level(ancestor[position]) <= depth:
             continue
-        found[position] = block
+        found[position] = (block, versions)
     if not found:
-        raise Refused(f"the {label} side is not the merge base plus one new section for {version}")
+        count = "one new section" if start is None else "one or more new sections"
+        raise Refused(f"the {label} side is not the merge base plus {count} for {version}")
     return found
 
 
@@ -117,13 +154,19 @@ def references(lines, label):
     return found
 
 
-def reference_changes(ancestor_tail, side_tail, start, version, label):
-    """(added label or None, moved labels) of one side; refuses every other change of the tail."""
+def reference_changes(ancestor_tail, side_tail, start, versions, label):
+    """({version: added label}, moved labels) of one side; refuses every other change of the tail.
+
+    <versions> are those of the side's new sections, newest first. It adds no reference or one for each.
+    """
     old = references(ancestor_tail, "merge base")
     new = references(side_tail, label)
     added = [name for name in new if name not in old]
-    if len(added) > 1 or (added and added[0] not in (version, "v" + version)):
-        raise Refused(f"the {label} side adds a link reference other than the one for {version}")
+    labels = {version: name for version in versions for name in added if name in (version, "v" + version)}
+    if added and not len(added) == len(labels) == len(versions):
+        wanted = ", ".join(versions)
+        raise Refused(f"the {label} side does not add exactly one link reference for each of {wanted}")
+    version = versions[0]
     moved = {name for name in old if name in new and new[name][0] != old[name][0]}
     for name in moved:
         target = old[name][0]
@@ -138,7 +181,7 @@ def reference_changes(ancestor_tail, side_tail, start, version, label):
         restored.append(old[name][1] if name in moved else line)
     if restored != ancestor_tail:
         raise Refused(f"the {label} side changes the link references in another way")
-    return (added[0] if added else None), moved
+    return labels, moved
 
 
 def template(target, own, start):
@@ -146,9 +189,10 @@ def template(target, own, start):
     return replace(target, marks)
 
 
-def resolve_tail(ancestor, ours, theirs, start, pr, base, new):
-    pr_added, pr_moved = reference_changes(ancestor, ours, start, pr, "PR")
-    base_added, base_moved = reference_changes(ancestor, theirs, start, base, "base")
+def resolve_tail(ancestor, ours, theirs, start, pr, base_versions, new):
+    base = base_versions[0]
+    pr_added, pr_moved = reference_changes(ancestor, ours, start, [pr], "PR")
+    base_added, base_moved = reference_changes(ancestor, theirs, start, base_versions, "base")
     if pr_moved != base_moved:
         raise Refused("the two sides do not move the same link references")
     if bool(pr_added) != bool(base_added):
@@ -156,17 +200,18 @@ def resolve_tail(ancestor, ours, theirs, start, pr, base, new):
     pr_refs = references(ours, "PR")
     base_refs = references(theirs, "base")
     if pr_added:
-        pr_target, pr_line = pr_refs[pr_added]
-        base_target = base_refs[base_added][0]
-        if not names(pr_target, pr) or template(pr_target, pr, start) != template(base_target, base, start):
-            raise Refused("the link references added for the two versions differ in more than the version")
+        pr_target, pr_line = pr_refs[pr_added[pr]]
+        form = template(pr_target, pr, start)
+        for version, lower in zip(base_versions, base_versions[1:] + [start]):
+            if not names(pr_target, pr) or form != template(base_refs[base_added[version]][0], version, lower):
+                raise Refused(f"the link references added for {pr} and {version} differ in more than the versions")
     result = []
     for line in theirs:
         match = REFERENCE.match(line)
         name = match.group(1) if match else None
         if name in base_moved:
             line = line.replace(base_refs[name][0], replace(base_refs[name][0], {base: new}))
-        if pr_added and name == base_added:
+        if pr_added and name == base_added[base]:
             result.append(replace(pr_line.rstrip("\r\n"), {pr: new, start: base}) + ending(line))
         result.append(line)
     return result
@@ -184,19 +229,19 @@ def merge(ancestor, ours, theirs, start, pr, base, new):
     versions = (start, pr, base, new)
     if not all(VERSION.fullmatch(version) for version in versions):
         raise Refused("a version is not a plain X.Y.Z")
-    first, second, third, fourth = (tuple(map(int, version.split("."))) for version in versions)
+    first, second, third, fourth = map(number, versions)
     if not (second > first and third > first and fourth > third):
         raise Refused("the versions are not start < PR and start < base < new")
     old_body, old_tail = split(ancestor)
     pr_body, pr_tail = split(ours)
     base_body, base_tail = split(theirs)
     pr_blocks = inserted(old_body, pr_body, pr, "PR")
-    base_blocks = inserted(old_body, base_body, base, "base")
+    base_blocks = inserted(old_body, base_body, base, "base", start)
     common = sorted(set(pr_blocks) & set(base_blocks))
     if len(common) != 1:
         raise Refused("the two new sections are not at the same place")
     position = common[0]
-    block = list(pr_blocks[position])
+    block = list(pr_blocks[position][0])
     if names(block[0], start):
         raise Refused(f"the PR's heading also names {start}")
     block[0] = replace(block[0], {pr: new})
@@ -204,7 +249,7 @@ def merge(ancestor, ours, theirs, start, pr, base, new):
         block.append(ending(block[-1]))
     # the default branch's body is old_body with its block at `position`
     body = base_body[:position] + block + base_body[position:]
-    text = "".join(body + resolve_tail(old_tail, pr_tail, base_tail, start, pr, base, new))
+    text = "".join(body + resolve_tail(old_tail, pr_tail, base_tail, start, pr, base_blocks[position][1], new))
     if theirs and not theirs.endswith("\n"):
         text = text.removesuffix("\n").removesuffix("\r")
     return text
