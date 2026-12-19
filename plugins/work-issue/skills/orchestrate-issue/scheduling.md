@@ -124,7 +124,7 @@ With `--permission-prompts none` anything that would prompt is denied, and nobod
       "Skill(work-issue:orchestrate-issue)",
       "Agent(work-issue:issue-planner)", "Agent(work-issue:issue-worker)", "Agent(pr-review:pr-reviewer)",
       "Read(//<plugin cache directory>/**)",
-      "Bash(*issue-context.py*)", "Bash(*run-context.py*)", "Bash(*run-marker.py*)", "Bash(*merge-facts.py*)",
+      "Bash(*issue-context.py*)", "Bash(*run-context.py*)", "Bash(*run-marker.py*)", "Bash(*merge-facts.py*)", "Bash(*changelog-merge.py*)",
       "Bash(*repo-commands.py*)", "Bash(*check-install-config.py*)", "Bash(*check-lock-overrides.py*)",
       "Bash(*dependency-diff.py*)",
       "Bash(python3 *)", "Bash(uv *)", "Bash(npm *)", "Bash(npx *)", "Bash(node *)",

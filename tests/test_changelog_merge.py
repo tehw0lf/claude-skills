@@ -1,0 +1,194 @@
+"""changelog-merge.py: the resolution of a CHANGELOG conflict of two new version sections.
+
+resolve() is called directly; one case runs the command line in a throwaway repository with the host's `git`.
+Run from the repository root: python3 -m unittest discover -s tests
+"""
+import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = (Path(__file__).resolve().parent.parent
+          / "plugins" / "work-issue" / "skills" / "work-issue" / "scripts" / "changelog-merge.py")
+spec = importlib.util.spec_from_file_location("changelog_merge", SCRIPT)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+URL = "https://example.invalid/r/compare/"
+
+
+def section(version, entry, date=""):
+    return f"## [{version}]{date}\n\n### Fixed\n\n- {entry}\n\n"
+
+
+HEAD = "# Changelog\n\n"
+OLD = section("1.0.0", "old")
+
+
+def log(*sections, head=HEAD, tail=""):
+    return head + "".join(sections) + OLD + tail
+
+
+class Resolved(unittest.TestCase):
+    def check(self, ancestor, ours, theirs, expected, pr="1.0.1", base="1.0.1", new="1.0.2"):
+        self.assertEqual(module.resolve(ancestor, ours, theirs, "1.0.0", pr, base, new), (expected, None))
+
+    def test_same_value_on_both_sides(self):
+        self.check(log(), log(section("1.0.1", "mine")), log(section("1.0.1", "theirs")),
+                   log(section("1.0.2", "mine"), section("1.0.1", "theirs")))
+
+    def test_different_values(self):
+        self.check(log(), log(section("1.0.1", "mine")), log(section("1.0.2", "theirs")),
+                   log(section("1.0.3", "mine"), section("1.0.2", "theirs")), base="1.0.2", new="1.0.3")
+
+    def test_unreleased_above_the_sections(self):
+        head = HEAD + "## [Unreleased]\n\n"
+        self.check(log(head=head), log(section("1.0.1", "mine"), head=head),
+                   log(section("1.0.1", "theirs"), head=head),
+                   log(section("1.0.2", "mine"), section("1.0.1", "theirs"), head=head))
+
+    def test_link_references(self):
+        def tail(unreleased, *added):
+            refs = [f"[Unreleased]: {URL}v{unreleased}...HEAD\n"]
+            refs += [f"[{new}]: {URL}v{old}...v{new}\n" for old, new in added]
+            return "".join(refs) + f"[1.0.0]: {URL}v0.9.0...v1.0.0\n"
+
+        self.check(log(tail=tail("1.0.0")),
+                   log(section("1.0.1", "mine"), tail=tail("1.0.1", ("1.0.0", "1.0.1"))),
+                   log(section("1.0.1", "theirs"), tail=tail("1.0.1", ("1.0.0", "1.0.1"))),
+                   log(section("1.0.2", "mine"), section("1.0.1", "theirs"),
+                       tail=tail("1.0.2", ("1.0.1", "1.0.2"), ("1.0.0", "1.0.1"))))
+
+    def test_date_in_the_heading_is_kept(self):
+        self.check(log(), log(section("1.0.1", "mine", " - 2026-01-02")), log(section("1.0.1", "theirs")),
+                   log(section("1.0.2", "mine", " - 2026-01-02"), section("1.0.1", "theirs")))
+
+    def test_first_section_at_the_end(self):
+        self.check(HEAD, HEAD + "## 1.0.1\n\n- mine\n", HEAD + "## 1.0.1\n\n- theirs\n",
+                   HEAD + "## 1.0.2\n\n- mine\n\n## 1.0.1\n\n- theirs\n")
+
+
+class Refused(unittest.TestCase):
+    mine = log(section("1.0.1", "mine"))
+    theirs = log(section("1.0.1", "theirs"))
+
+    def check(self, ours=None, theirs=None, ancestor=None, start="1.0.0", pr="1.0.1", base="1.0.1", new="1.0.2"):
+        text, reason = module.resolve(ancestor or log(), ours or self.mine, theirs or self.theirs,
+                                      start, pr, base, new)
+        self.assertIsNone(text)
+        self.assertTrue(reason)
+
+    def test_the_pr_side_edits_an_existing_line(self):
+        self.check(ours=self.mine.replace("- old", "- changed"))
+
+    def test_the_base_side_edits_an_existing_line(self):
+        self.check(theirs=self.theirs.replace("- old", "- changed"))
+
+    def test_an_entry_in_an_existing_section_only(self):
+        self.check(ours=log().replace("- old\n", "- old\n- more\n"))
+
+    def test_a_second_inserted_block(self):
+        self.check(ours=self.mine.replace("- old\n", "- old\n- more\n"))
+
+    def test_two_new_sections_on_one_side(self):
+        self.check(ours=log(section("1.0.1", "mine"), section("0.9.9", "other")))
+
+    def test_a_section_that_takes_over_existing_entries(self):
+        self.check(ours=log().replace("## [1.0.0]\n\n", "## [1.0.0]\n\n## [1.0.1]\n\n- mine\n\n"))
+
+    def test_heading_without_the_version(self):
+        self.check(ours=log(section("Unreleased", "mine")))
+
+    def test_version_only_part_of_a_longer_one(self):
+        for longer in ("11.0.1", "1.0.10", "1.0.1-rc.1", "1.0.1.4"):
+            with self.subTest(longer):
+                self.check(ours=log(section(longer, "mine")))
+
+    def test_blocks_at_different_positions(self):
+        self.check(ours=log() + section("1.0.1", "mine"))
+
+    def test_link_reference_changes_of_another_form(self):
+        old = f"[1.0.0]: {URL}v0.9.0...v1.0.0\n"
+        added = f"[1.0.1]: {URL}v1.0.0...v1.0.1\n"
+        ancestor = log(tail=old)
+        both = log(section("1.0.1", "theirs"), tail=added + old)
+        for name, tail in {
+            "changed": added + old.replace("v0.9.0", "v0.8.0"),
+            "removed": added,
+            "other label": added.replace("[1.0.1]", "[docs]") + old,
+            "other target": added.replace("compare", "tree") + old,
+            "only one side": old,
+        }.items():
+            with self.subTest(name):
+                self.check(ancestor=ancestor, ours=log(section("1.0.1", "mine"), tail=tail), theirs=both)
+
+    def test_heading_with_an_inline_compare_link(self):
+        self.check(ours=log(f"## [1.0.1]({URL}v1.0.0...v1.0.1)\n\n- mine\n\n"))
+
+    def test_version_that_is_not_plain(self):
+        self.check(new="1.0.2-rc.1")
+
+    def test_new_not_above_base(self):
+        self.check(new="1.0.1")
+
+
+class CommandLine(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                        GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+
+    def git(self, *args, expect=0):
+        done = subprocess.run(["git", *args], cwd=self.root, env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, expect, done.stderr)
+
+    def commit(self, text):
+        (self.root / "CHANGELOG.md").write_text(text)
+        self.git("add", "CHANGELOG.md")
+        self.git("commit", "-q", "-m", "c")
+
+    def conflict(self, mine, theirs):
+        self.git("init", "-q")
+        self.git("symbolic-ref", "HEAD", "refs/heads/main")
+        self.commit(log())
+        self.git("checkout", "-q", "-b", "pr")
+        self.commit(mine)
+        self.git("checkout", "-q", "main")
+        self.commit(theirs)
+        self.git("checkout", "-q", "pr")
+        self.git("merge", "--no-ff", "--no-commit", "main", expect=1)
+        return (self.root / "CHANGELOG.md").read_text()
+
+    def run_script(self, *options):
+        return subprocess.run([sys.executable, str(SCRIPT), *options, "CHANGELOG.md",
+                               "1.0.0", "1.0.1", "1.0.1", "1.0.2"],
+                              cwd=self.root, env=self.env, capture_output=True, text=True)
+
+    def test_check_then_write(self):
+        conflicted = self.conflict(log(section("1.0.1", "mine")), log(section("1.0.1", "theirs")))
+        line = "RESOLVED\tCHANGELOG.md\t1.0.1\t1.0.1\t1.0.2\n"
+        done = self.run_script("--check")
+        self.assertEqual((done.returncode, done.stdout), (0, line))
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), conflicted)
+        done = self.run_script()
+        self.assertEqual((done.returncode, done.stdout), (0, line))
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(),
+                         log(section("1.0.2", "mine"), section("1.0.1", "theirs")))
+
+    def test_refused_leaves_the_file(self):
+        conflicted = self.conflict(log(section("1.0.1", "mine")).replace("- old", "- mine"),
+                                   log(section("1.0.1", "theirs")))
+        done = self.run_script()
+        self.assertEqual(done.returncode, 1)
+        self.assertTrue(done.stdout.startswith("REFUSED\tCHANGELOG.md\t"), done.stdout)
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), conflicted)
+
+
+if __name__ == "__main__":
+    unittest.main()
