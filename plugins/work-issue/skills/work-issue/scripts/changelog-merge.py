@@ -156,7 +156,7 @@ def resolve_tail(ancestor, ours, theirs, start, pr, base, new):
     pr_refs = references(ours, "PR")
     base_refs = references(theirs, "base")
     if pr_added:
-        pr_target = pr_refs[pr_added][0]
+        pr_target, pr_line = pr_refs[pr_added]
         base_target = base_refs[base_added][0]
         if not names(pr_target, pr) or template(pr_target, pr, start) != template(base_target, base, start):
             raise Refused("the link references added for the two versions differ in more than the version")
@@ -167,8 +167,7 @@ def resolve_tail(ancestor, ours, theirs, start, pr, base, new):
         if name in base_moved:
             line = line.replace(base_refs[name][0], replace(base_refs[name][0], {base: new}))
         if pr_added and name == base_added:
-            target = replace(pr_refs[pr_added][0], {pr: new, start: base})
-            result.append(f"[{replace(pr_added, {pr: new})}]: {target}{ending(line)}")
+            result.append(replace(pr_line.rstrip("\r\n"), {pr: new, start: base}) + ending(line))
         result.append(line)
     return result
 

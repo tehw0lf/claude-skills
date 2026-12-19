@@ -62,6 +62,16 @@ class Resolved(unittest.TestCase):
                    log(section("1.0.2", "mine"), section("1.0.1", "theirs"),
                        tail=tail("1.0.2", ("1.0.1", "1.0.2"), ("1.0.0", "1.0.1"))))
 
+    def test_spacing_of_the_added_reference_is_kept(self):
+        def ref(old, new, gap=" "):
+            return f"[{new}]:{gap}{URL}v{old}...v{new}\n"
+
+        self.check(log(tail=ref("0.9.0", "1.0.0")),
+                   log(section("1.0.1", "mine"), tail=ref("1.0.0", "1.0.1", "   ") + ref("0.9.0", "1.0.0")),
+                   log(section("1.0.1", "theirs"), tail=ref("1.0.0", "1.0.1") + ref("0.9.0", "1.0.0")),
+                   log(section("1.0.2", "mine"), section("1.0.1", "theirs"),
+                       tail=ref("1.0.1", "1.0.2", "   ") + ref("1.0.0", "1.0.1") + ref("0.9.0", "1.0.0")))
+
     def test_crlf_line_endings_stay(self):
         def crlf(text):
             return text.replace("\n", "\r\n")
