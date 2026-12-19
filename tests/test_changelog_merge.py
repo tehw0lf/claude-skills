@@ -303,9 +303,10 @@ class Renamed(unittest.TestCase):
                                            "does not fit"),
             "target with two other versions": (based, log(mine, tail=f"[1.0.1]: {URL}v0.8.0/v1.0.0...v1.0.1\n" + old),
                                                "does not fit"),
-            "reference changed": (based, log(mine, tail=added + old.replace("v0.9.0", "v0.8.0")), "in another way"),
-            "reference removed": (based, log(mine, tail=added), "in another way"),
-            "duplicate label": (based, log(mine, tail=added + added + old), "twice"),
+            "reference changed": (based, log(mine, tail=added + old.replace("v0.9.0", "v0.8.0")),
+                                  "changes the link reference [1.0.0] in another way"),
+            "reference removed": (based, log(mine, tail=added), "changes the link references in another way"),
+            "duplicate label": (based, log(mine, tail=added + added + old), "has the link reference [1.0.1] twice"),
             "new label taken": (log(tail=ref("1.0.0", "1.0.2")),
                                 log(mine, tail=added + ref("1.0.0", "1.0.2")), "would be there twice"),
         }.items():
@@ -313,6 +314,19 @@ class Renamed(unittest.TestCase):
                 text, reason = module.rename(base, head, "1.0.1", "1.0.2")
                 self.assertIsNone(text)
                 self.assertIn(wanted, reason)
+
+    def test_refused_heading_forms(self):
+        for name, heading in {
+            "setext": "1.0.1 / 2026-01-02\n------------------\n",
+            "setext of the first level": "[1.0.1]\n=====\n",
+            "indented": "  ## [1.0.1]\n",
+            "bold": "**1.0.1**\n",
+            "html": "<h2>1.0.1</h2>\n",
+        }.items():
+            with self.subTest(name):
+                text, reason = module.rename(log(), log(f"{heading}\n- mine\n\n"), "1.0.1", "1.0.2")
+                self.assertIsNone(text)
+                self.assertIn("a form that is not renamed", reason)
 
     def test_refused_versions(self):
         for version, new, wanted in (("1.0.1", "1.0.1", "not above"), ("1.0.1", "1.0.0", "not above"),

@@ -50,13 +50,17 @@ Output, one tab-separated line on stdout:
   RENAMED    <path>  <version>  <new-version>
              exit 0; without --check the renamed text is written to <path>
   UNCHANGED  <path>
-             exit 0, file untouched: compared with the base the head adds no heading that names <version>
+             exit 0, file untouched: compared with the base the head adds no `#` heading that names <version>
              and no link reference labelled <version> or v<version>; also when the file in the working
              tree differs from HEAD (nothing is written). A file that HEAD or the base lacks is REFUSED
              before this is decided
   REFUSED    <path>  <reason>
              exit 1; the file is untouched
 Exit 2 as above (also for a base ref that contains `'` or starts with `"`).
+
+A section is recognised by a `#` heading in the first column. A line that names <version> and that the head
+adds as an indented `#` heading, a setext heading, a bold line or an HTML heading is REFUSED; a section
+introduced in any other way is not recognised and keeps its version.
 
 The renamed text is the head's text with the section's heading and the link references changed, nothing else:
 the added reference gets <new-version> in its label and target and <version> in place of the other version
@@ -87,6 +91,9 @@ VERSION = re.compile(r"\d+\.\d+\.\d+")
 ANY_VERSION = re.compile(r"(?<![0-9])(?<![0-9]\.)\d+\.\d+\.\d+(?![0-9A-Za-z]|\.[0-9]|[-+][0-9A-Za-z])")
 HEADING = re.compile(r"(#{1,6})[ \t]")
 REFERENCE = re.compile(r"\[([^\]]+)\]:[ \t]*(\S.*?)\s*$")
+# what --rename does not rewrite but reads as a heading: an indented `#` heading, a bold line, an HTML heading
+OTHER_HEADING = re.compile(r"[ \t]+#{1,6}[ \t]|[ \t]*(\*\*|__|<[hH][1-6])")
+UNDERLINE = re.compile(r" {0,3}(=+|-+)[ \t]*\r?\n?$")
 
 
 class Refused(Exception):
@@ -316,6 +323,13 @@ def adds_version(base_body, base_tail, head_body, head_tail, version):
     return bool(headings(head_body) - headings(base_body) or labels(head_tail) - labels(base_tail))
 
 
+def other_headings(body, version):
+    """The lines that name <version> as a heading of a form that is not rewritten (setext included)."""
+    return Counter(line.rstrip("\r\n") for line, below in zip(body, body[1:] + [""])
+                   if names(line, version) and not level(line)
+                   and (OTHER_HEADING.match(line) or UNDERLINE.match(below)))
+
+
 def renamed(base, head, version, new):
     """The head's text with the pull request's section renamed, or None when there is none."""
     if not all(VERSION.fullmatch(value) for value in (version, new)):
@@ -324,6 +338,8 @@ def renamed(base, head, version, new):
         raise Refused("the new version is not above the version")
     base_body, base_tail = split(base)
     head_body, head_tail = split(head)
+    if other_headings(head_body, version) - other_headings(base_body, version):
+        raise Refused(f"the PR adds a heading for {version} in a form that is not renamed")
     if not adds_version(base_body, base_tail, head_body, head_tail, version):
         return None
     if any(level(line) and names(line, version) for line in base_body):
