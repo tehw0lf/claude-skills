@@ -239,7 +239,7 @@ def merge(ancestor, ours, theirs, start, pr, base, new):
     base_blocks = inserted(old_body, base_body, base, "base", start)
     common = sorted(set(pr_blocks) & set(base_blocks))
     if len(common) != 1:
-        raise Refused("the two new sections are not at the same place")
+        raise Refused("the new sections of the two sides are not at the same place")
     position = common[0]
     block = list(pr_blocks[position][0])
     if names(block[0], start):
