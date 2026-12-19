@@ -1,4 +1,4 @@
-"""changelog-merge.py: the resolution of a CHANGELOG conflict of two new version sections.
+"""changelog-merge.py: the resolution of a CHANGELOG conflict of new version sections.
 
 resolve() is called directly; two cases run the command line in a throwaway repository with the host's `git`.
 Run from the repository root: python3 -m unittest discover -s tests
@@ -159,6 +159,91 @@ class Refused(unittest.TestCase):
 
     def test_new_not_above_base(self):
         self.check(new="1.0.1")
+
+
+def ref(old, new, form="compare/"):
+    return f"[{new}]: https://example.invalid/r/{form}v{old}...v{new}\n"
+
+
+def refs(unreleased, *added):
+    """The tail: the `[Unreleased]` line, one compare reference per (old, new), the one of 1.0.0."""
+    lines = [f"[Unreleased]: {URL}v{unreleased}...HEAD\n", *(ref(old, new) for old, new in added)]
+    return "".join(lines) + ref("0.9.0", "1.0.0")
+
+
+class SeveralBaseSections(unittest.TestCase):
+    """The default branch gained more than one version section since the merge base."""
+
+    mine = log(section("1.0.1", "mine"))
+    second = section("1.0.2", "second")
+    first = section("1.0.1", "first")
+
+    def resolve(self, ours, theirs, ancestor=None, base="1.0.2"):
+        new = base.rsplit(".", 1)[0] + "." + str(int(base.rsplit(".", 1)[1]) + 1)
+        return module.resolve(ancestor or log(), ours, theirs, "1.0.0", "1.0.1", base, new)
+
+    def refused(self, theirs, ours=None, ancestor=None):
+        text, reason = self.resolve(ours or self.mine, theirs, ancestor)
+        self.assertIsNone(text)
+        self.assertTrue(reason)
+
+    def test_two_sections(self):
+        self.assertEqual(self.resolve(self.mine, log(self.second, self.first)),
+                         (log(section("1.0.3", "mine"), self.second, self.first), None))
+
+    def test_three_sections(self):
+        third = section("1.0.3", "third")
+        self.assertEqual(self.resolve(self.mine, log(third, self.second, self.first), base="1.0.3"),
+                         (log(section("1.0.4", "mine"), third, self.second, self.first), None))
+
+    def test_link_references(self):
+        ancestor = log(tail=refs("1.0.0"))
+        ours = log(section("1.0.1", "mine"), tail=refs("1.0.1", ("1.0.0", "1.0.1")))
+        theirs = log(self.second, self.first,
+                     tail=refs("1.0.2", ("1.0.1", "1.0.2"), ("1.0.0", "1.0.1")))
+        expected = log(section("1.0.3", "mine"), self.second, self.first,
+                       tail=refs("1.0.3", ("1.0.2", "1.0.3"), ("1.0.1", "1.0.2"), ("1.0.0", "1.0.1")))
+        self.assertEqual(self.resolve(ours, theirs, ancestor), (expected, None))
+
+    def test_crlf_line_endings_stay(self):
+        def crlf(text):
+            return text.replace("\n", "\r\n")
+
+        self.assertEqual(self.resolve(crlf(self.mine), crlf(log(self.second, self.first)), crlf(log())),
+                         (crlf(log(section("1.0.3", "mine"), self.second, self.first)), None))
+
+    def test_refused_blocks(self):
+        inline = f"## [1.0.1]({URL}v1.0.0...v1.0.1)\n\n- first\n\n"
+        for name, sections in {
+            "ascending": (self.first, self.second),
+            "no version": (self.second, section("Unreleased", "first")),
+            "not above start": (self.second, section("1.0.0", "first")),
+            "below start": (self.second, section("0.9.9", "first")),
+            "same version twice": (self.second, self.second),
+            "two versions": (self.second, inline),
+            "higher level": (self.second, "# Older\n\n", self.first),
+        }.items():
+            with self.subTest(name):
+                self.refused(log(*sections))
+
+    def test_refused_link_references(self):
+        ancestor = log(tail=refs("1.0.0"))
+        ours = log(section("1.0.1", "mine"), tail=refs("1.0.1", ("1.0.0", "1.0.1")))
+        top, low = ("1.0.1", "1.0.2"), ("1.0.0", "1.0.1")
+        for name, tail in {
+            "only the top section": refs("1.0.2", top),
+            "only the lower section": refs("1.0.2", low),
+            "both labels of one section": refs("1.0.2", low).replace(ref(*low), ref(*low) + ref(*low).replace("[", "[v")),
+            "intermediate from start": refs("1.0.2", ("1.0.0", "1.0.2"), low),
+            "intermediate of another target": refs("1.0.2", top, low).replace(ref(*top), ref(*top, "tree/")),
+            "lowest of another target": refs("1.0.2", top, low).replace(ref(*low), ref(*low, "tree/")),
+            "none": refs("1.0.2"),
+        }.items():
+            with self.subTest(name):
+                self.refused(log(self.second, self.first, tail=tail), ours, ancestor)
+        with self.subTest("only the base adds"):
+            self.refused(log(self.second, self.first, tail=refs("1.0.2", top, low)),
+                         log(section("1.0.1", "mine"), tail=refs("1.0.1")), ancestor)
 
 
 class CommandLine(unittest.TestCase):
