@@ -287,33 +287,40 @@ class Renamed(unittest.TestCase):
         old = ref("0.9.0", "1.0.0")
         added = ref("1.0.0", "1.0.1")
         based = log(tail=old)
-        for name, (base, head) in {
+        for name, (base, head, wanted) in {
             "the base has the heading": (log(section("1.0.1", "theirs")),
-                                         log(mine, section("1.0.1", "theirs"))),
-            "two new sections": (log(), log(mine, section("0.9.9", "other"))),
-            "an edit elsewhere": (log(), log(mine).replace("- old", "- changed")),
-            "below an older version": (log(), log() + mine),
-            "two versions in the heading": (log(), log(f"## [1.0.1] after 1.0.0\n\n- mine\n\n")),
-            "reference without a section": (based, log(tail=added + old)),
-            "reference for another version": (based, log(mine, tail=ref("1.0.0", "1.0.3") + old)),
-            "two references": (based, log(mine, tail=added + added.replace("[", "[v") + old)),
-            "reference changed": (based, log(mine, tail=added + old.replace("v0.9.0", "v0.8.0"))),
-            "reference removed": (based, log(mine, tail=added)),
-            "duplicate label": (based, log(mine, tail=added + added + old)),
+                                         log(mine, section("1.0.1", "theirs")), "already has a heading"),
+            "two new sections": (log(), log(mine, section("0.9.9", "other")), "one new section"),
+            "an edit elsewhere": (log(), log(mine).replace("- old", "- changed"), "one new section"),
+            "below an older version": (log(), log() + mine, "below an older version"),
+            "two versions in the heading": (log(), log(f"## [1.0.1] after 1.0.0\n\n- mine\n\n"),
+                                            "also names another version"),
+            "reference without a section": (based, log(tail=added + old), "did not add a section"),
+            "reference for another version": (based, log(mine, tail=ref("1.0.0", "1.0.3") + old),
+                                              "other than one for"),
+            "two references": (based, log(mine, tail=added + added.replace("[", "[v") + old), "other than one for"),
+            "target without the version": (based, log(mine, tail=f"[1.0.1]: {URL}v1.0.0...HEAD\n" + old),
+                                           "does not fit"),
+            "target with two other versions": (based, log(mine, tail=f"[1.0.1]: {URL}v0.8.0/v1.0.0...v1.0.1\n" + old),
+                                               "does not fit"),
+            "reference changed": (based, log(mine, tail=added + old.replace("v0.9.0", "v0.8.0")), "in another way"),
+            "reference removed": (based, log(mine, tail=added), "in another way"),
+            "duplicate label": (based, log(mine, tail=added + added + old), "twice"),
             "new label taken": (log(tail=ref("1.0.0", "1.0.2")),
-                                log(mine, tail=added + ref("1.0.0", "1.0.2"))),
+                                log(mine, tail=added + ref("1.0.0", "1.0.2")), "would be there twice"),
         }.items():
             with self.subTest(name):
                 text, reason = module.rename(base, head, "1.0.1", "1.0.2")
                 self.assertIsNone(text)
-                self.assertTrue(reason)
+                self.assertIn(wanted, reason)
 
     def test_refused_versions(self):
-        for version, new in (("1.0.1", "1.0.1"), ("1.0.1", "1.0.0"), ("1.0.1", "1.0.2-rc.1"), ("v1.0.1", "1.0.2")):
+        for version, new, wanted in (("1.0.1", "1.0.1", "not above"), ("1.0.1", "1.0.0", "not above"),
+                                     ("1.0.1", "1.0.2-rc.1", "not a plain"), ("v1.0.1", "1.0.2", "not a plain")):
             with self.subTest(version=version, new=new):
                 text, reason = module.rename(log(), log(section("1.0.1", "mine")), version, new)
                 self.assertIsNone(text)
-                self.assertTrue(reason)
+                self.assertIn(wanted, reason)
 
 
 class CommandLine(unittest.TestCase):
@@ -403,10 +410,41 @@ class CommandLine(unittest.TestCase):
         self.merged(log(section("1.0.1", "mine")))
         edited = log(section("1.0.1", "mine"), section("0.9.9", "script"))
         (self.root / "CHANGELOG.md").write_text(edited)
+        self.assert_refused("the working tree differs from HEAD")
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), edited)
+
+    def assert_refused(self, wanted):
         code, out = self.run_rename()
         self.assertEqual(code, 1)
         self.assertTrue(out.startswith("REFUSED\tCHANGELOG.md\t"), out)
+        self.assertIn(wanted, out)
+
+    def test_rename_unchanged_with_an_edited_file(self):
+        self.merged(None)
+        edited = log(section("1.0.2", "script"))
+        (self.root / "CHANGELOG.md").write_text(edited)
+        self.assertEqual(self.run_rename(), (0, "UNCHANGED\tCHANGELOG.md\n"))
         self.assertEqual((self.root / "CHANGELOG.md").read_text(), edited)
+
+    def test_rename_refuses_a_file_the_base_lacks(self):
+        self.merged(None)
+        self.git("checkout", "-q", "main")
+        self.git("rm", "-q", "CHANGELOG.md")
+        self.git("commit", "-q", "-m", "r")
+        self.git("checkout", "-q", "pr")
+        self.assert_refused("the file on the base cannot be read")
+
+    def test_rename_refuses_a_file_head_lacks(self):
+        self.merged(None)
+        self.git("rm", "-q", "CHANGELOG.md")
+        self.git("commit", "-q", "-m", "r")
+        self.assert_refused("the file on HEAD cannot be read")
+
+    def test_rename_refuses_a_file_that_is_not_utf_8(self):
+        self.merged(None)
+        (self.root / "CHANGELOG.md").write_bytes(b"\xff\n")
+        self.git("commit", "-q", "-a", "-m", "b")
+        self.assert_refused("the file on HEAD is not UTF-8")
 
 
 if __name__ == "__main__":

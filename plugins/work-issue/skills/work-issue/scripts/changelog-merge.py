@@ -51,7 +51,9 @@ Output, one tab-separated line on stdout:
              exit 0; without --check the renamed text is written to <path>
   UNCHANGED  <path>
              exit 0, file untouched: compared with the base the head adds no heading that names <version>
-             and no link reference labelled <version> or v<version>
+             and no link reference labelled <version> or v<version>; also when the file in the working
+             tree differs from HEAD (nothing is written). A file that HEAD or the base lacks is REFUSED
+             before this is decided
   REFUSED    <path>  <reason>
              exit 1; the file is untouched
 Exit 2 as above (also for a base ref that contains `'` or starts with `"`).
@@ -60,8 +62,9 @@ The renamed text is the head's text with the section's heading and the link refe
 the added reference gets <new-version> in its label and target and <version> in place of the other version
 its target names; a changed reference gets the base's target with that one version replaced by <new-version>.
 It is accepted only when:
-  - both versions are plain X.Y.Z, new is above version
-  - the file in the working tree equals `HEAD:<path>` (another edit would be lost) and the base has the file
+  - both versions are plain X.Y.Z, new is above version (checked, like the two files, also without a section)
+  - HEAD and the base have the file, and for a rename the file in the working tree equals `HEAD:<path>`
+    (another edit would be lost)
   - the base's body has no heading that names <version>
   - the head's body is the base's body plus exactly one inserted section (placed as described above), which
     stands above every heading of its or a higher level that names a plain version, and whose heading
@@ -404,15 +407,16 @@ def rename_main(argv):
     path, ref, version, new = args
     try:
         head = show(f"HEAD:{path}", "the file on HEAD")
-        try:
-            with open(path, "rb") as handle:
-                current = handle.read()
-        except FileNotFoundError:
-            current = None
-        if current != head:
-            raise Refused("the file in the working tree differs from HEAD")
         base = decode(show(f"{ref}:{path}", "the file on the base"), "the file on the base")
         text, reason = rename(base, decode(head, "the file on HEAD"), version, new)
+        if text is not None:
+            try:
+                with open(path, "rb") as handle:
+                    current = handle.read()
+            except FileNotFoundError:
+                current = None
+            if current != head:
+                raise Refused("the file in the working tree differs from HEAD")
     except Refused as refusal:
         text, reason = None, str(refusal)
     if reason:
