@@ -165,7 +165,7 @@ def reference_changes(ancestor_tail, side_tail, start, versions, label):
     labels = {version: name for version in versions for name in added if name in (version, "v" + version)}
     if added and not len(added) == len(labels) == len(versions):
         wanted = ", ".join(versions)
-        raise Refused(f"the {label} side does not add exactly one link reference for each of {wanted}")
+        raise Refused(f"the added link references of the {label} side are not exactly one for each of {wanted}")
     version = versions[0]
     moved = {name for name in old if name in new and new[name][0] != old[name][0]}
     for name in moved:
@@ -196,7 +196,7 @@ def resolve_tail(ancestor, ours, theirs, start, pr, base_versions, new):
     if pr_moved != base_moved:
         raise Refused("the two sides do not move the same link references")
     if bool(pr_added) != bool(base_added):
-        raise Refused("only one side adds a link reference for its version")
+        raise Refused("only one side adds link references for its new sections")
     pr_refs = references(ours, "PR")
     base_refs = references(theirs, "base")
     if pr_added:
