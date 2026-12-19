@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Resolve a CHANGELOG conflict of new version sections, or rename the pull request's section on a re-bump.
+"""Resolve a CHANGELOG conflict of new version sections, or rename the pull request's section to a re-bumped version.
 
 usage: changelog-merge.py [--check] <path> <start-version> <pr-version> <base-version> <new-version>
-       changelog-merge.py --rename [--check] <path> <base-ref> <version> <new-version>
+       changelog-merge.py --rename [--check] <path> <base-ref> <version> <new-version> [<previous-version>]
 
 The first form resolves a conflict of one new section of the pull request and one or more of the default branch.
 Run in the checkout root during an unfinished `git merge` of the default branch into the pull
@@ -41,10 +41,16 @@ only when:
 Every other difference is refused, except two of formatting, which resolve and are not carried over from the
 pull request: a final newline it added or removed, and changed spacing in a reference line it moves.
 
-The second form (--rename) is for a pull request's head that already contains the default branch (no merge
-in progress) and whose version the base already holds, so the version files are bumped again. Run in the
+The second form (--rename) gives the pull request's section a new version without moving it. Run in the
 checkout root. It compares `git show <base-ref>:<path>` with `git show HEAD:<path>`; <version> is the value
-the head and the base hold, <new-version> the re-bumped one.
+the head holds for the section, <new-version> the re-bumped one. <previous-version> is the one the added
+link reference compares from; without it <version>. It has two uses:
+  - on a pull request's head that already contains the default branch (no merge in progress) and whose
+    version the base already holds, so the version files are bumped again; without <previous-version>
+  - during an unfinished merge of the default branch whose changelog merged cleanly while the version file
+    conflicts (HEAD is then the pull request's head); <previous-version> is the default branch's version. A
+    changelog with a section of the pull request that the default branch changed as well is refused: the
+    head is then not the base plus that section (or, if it is, the file must still equal HEAD:<path>)
 
 Output, one tab-separated line on stdout:
   RENAMED    <path>  <version>  <new-version>
@@ -66,10 +72,11 @@ in any other way (also a setext heading with the version on an earlier line) is 
 version.
 
 The renamed text is the head's text with the section's heading and the link references changed, nothing else:
-the added reference gets <new-version> in its label and target and <version> in place of the other version
-its target names; a changed reference gets the base's target with that one version replaced by <new-version>.
+the added reference gets <new-version> in its label and target and <previous-version> in place of the other
+version its target names; a changed reference gets the base's target with that one version replaced by <new-version>.
 It is accepted only when:
-  - both versions are plain X.Y.Z, new is above version (checked, like the two files, also without a section)
+  - all versions are plain X.Y.Z, new is above version and above previous-version (checked, like the two
+    files, also without a section)
   - HEAD and the base have the file, and for a rename the file in the working tree equals `HEAD:<path>`
     (another edit would be lost)
   - the base's body has no heading that names <version>
@@ -87,7 +94,7 @@ import sys
 from collections import Counter
 
 USAGE = """usage: changelog-merge.py [--check] <path> <start-version> <pr-version> <base-version> <new-version>
-       changelog-merge.py --rename [--check] <path> <base-ref> <version> <new-version>"""
+       changelog-merge.py --rename [--check] <path> <base-ref> <version> <new-version> [<previous-version>]"""
 
 VERSION = re.compile(r"\d+\.\d+\.\d+")
 # a plain X.Y.Z that is not part of a longer version, with the boundaries of token()
@@ -312,10 +319,10 @@ def merge(ancestor, ours, theirs, start, pr, base, new):
     return text
 
 
-def rename(base, head, version, new_version):
+def rename(base, head, version, new_version, previous=None):
     """(renamed text, None), (None, None) when there is nothing to rename, or (None, the reason)."""
     try:
-        return renamed(base, head, version, new_version), None
+        return renamed(base, head, version, new_version, previous), None
     except Refused as refusal:
         return None, str(refusal)
 
@@ -338,12 +345,15 @@ def other_headings(body, version):
                         or UNDERLINE.match(below) and not NOT_A_TITLE.match(line)))
 
 
-def renamed(base, head, version, new):
+def renamed(base, head, version, new, previous=None):
     """The head's text with the pull request's section renamed, or None when there is none."""
-    if not all(VERSION.fullmatch(value) for value in (version, new)):
+    previous = version if previous is None else previous
+    if not all(VERSION.fullmatch(value) for value in (version, new, previous)):
         raise Refused("a version is not a plain X.Y.Z")
     if not number(new) > number(version):
         raise Refused("the new version is not above the version")
+    if not number(new) > number(previous):
+        raise Refused("the new version is not above the previous version")
     base_body, base_tail = split(base)
     head_body, head_tail = split(head)
     if other_headings(head_body, version) - other_headings(base_body, version):
@@ -383,7 +393,7 @@ def renamed(base, head, version, new):
             if not names(target, version) or len(others) > 1:
                 raise Refused(f"the target of the link reference [{name}] does not fit {version}")
             label = replace(name, {version: new})
-            wanted = replace(target, {version: new, **{other: version for other in others}})
+            wanted = replace(target, {version: new, **{other: previous for other in others}})
         else:
             before = old[name][0]
             restored.append(old[name][1])
@@ -425,14 +435,15 @@ def stage(number, path):
 def rename_main(argv):
     check = argv[:1] == ["--check"]
     args = argv[1:] if check else argv
-    if len(args) != 4 or any("'" in arg or arg.startswith('"') for arg in args[:2]):
+    if len(args) not in (4, 5) or any("'" in arg or arg.startswith('"') for arg in args[:2]):
         print(USAGE, file=sys.stderr)
         return 2
-    path, ref, version, new = args
+    path, ref, version, new = args[:4]
+    previous = args[4] if len(args) == 5 else None
     try:
         head = show(f"HEAD:{path}", "the file on HEAD")
         base = decode(show(f"{ref}:{path}", "the file on the base"), "the file on the base")
-        text, reason = rename(base, decode(head, "the file on HEAD"), version, new)
+        text, reason = rename(base, decode(head, "the file on HEAD"), version, new, previous)
         if text is not None:
             try:
                 with open(path, "rb") as handle:
