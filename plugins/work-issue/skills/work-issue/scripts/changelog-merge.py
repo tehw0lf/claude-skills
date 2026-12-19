@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Resolve a CHANGELOG conflict of new version sections: one of the pull request, one or more of the default branch.
+"""Resolve a CHANGELOG conflict of new version sections, or rename the pull request's section on a re-bump.
 
 usage: changelog-merge.py [--check] <path> <start-version> <pr-version> <base-version> <new-version>
+       changelog-merge.py --rename [--check] <path> <base-ref> <version> <new-version>
 
+The first form resolves a conflict of one new section of the pull request and one or more of the default branch.
 Run in the checkout root during an unfinished `git merge` of the default branch into the pull
 request's branch. It reads the three stages of <path> (`git show :1:`, `:2:` the pull request,
 `:3:` the default branch). The versions are those of the version file the changelog belongs to:
@@ -38,16 +40,67 @@ only when:
     branch's line with the base version replaced by the new one.
 Every other difference is refused, except two of formatting, which resolve and are not carried over from the
 pull request: a final newline it added or removed, and changed spacing in a reference line it moves.
+
+The second form (--rename) is for a pull request's head that already contains the default branch (no merge
+in progress) and whose version the base already holds, so the version files are bumped again. Run in the
+checkout root. It compares `git show <base-ref>:<path>` with `git show HEAD:<path>`; <version> is the value
+the head and the base hold, <new-version> the re-bumped one.
+
+Output, one tab-separated line on stdout:
+  RENAMED    <path>  <version>  <new-version>
+             exit 0; without --check the renamed text is written to <path>
+  UNCHANGED  <path>
+             exit 0, file untouched: compared with the base the head adds no `#` heading that names <version>
+             and no link reference labelled <version> or v<version>; also when the file in the working
+             tree differs from HEAD (nothing is written). A file that HEAD or the base lacks is REFUSED
+             before this is decided
+  REFUSED    <path>  <reason>
+             exit 1; the file is untouched
+Exit 2 as above (also for a base ref that contains `'` or starts with `"`).
+
+A section is recognised by a `#` heading in the first column. The head is REFUSED when it adds a line that
+names <version> and is one of these: a `#` heading indented by one to three spaces; a line that is bold
+(`**` or `__`) from start to end, a date may follow; a line that starts with an HTML heading tag; an
+unindented line, no list item or quote, directly above a `===` or `---` line (setext). A section introduced
+in any other way (also a setext heading with the version on an earlier line) is not recognised and keeps its
+version.
+
+The renamed text is the head's text with the section's heading and the link references changed, nothing else:
+the added reference gets <new-version> in its label and target and <version> in place of the other version
+its target names; a changed reference gets the base's target with that one version replaced by <new-version>.
+It is accepted only when:
+  - both versions are plain X.Y.Z, new is above version (checked, like the two files, also without a section)
+  - HEAD and the base have the file, and for a rename the file in the working tree equals `HEAD:<path>`
+    (another edit would be lost)
+  - the base's body has no heading that names <version>
+  - the head's body is the base's body plus exactly one inserted section (placed as described above), which
+    stands above every heading of its or a higher level that names a plain version, and whose heading
+    names no other plain version
+  - the link references at the end of the file differ from the base's by at most one added reference for
+    <version> (label <version> or v<version>, its target naming <version> and at most one other plain
+    version) and by references whose target the head changed only by putting <version> in place of one
+    other plain version; no label occurs twice, also after the rename
 """
 import re
 import subprocess
 import sys
+from collections import Counter
+
+USAGE = """usage: changelog-merge.py [--check] <path> <start-version> <pr-version> <base-version> <new-version>
+       changelog-merge.py --rename [--check] <path> <base-ref> <version> <new-version>"""
 
 VERSION = re.compile(r"\d+\.\d+\.\d+")
 # a plain X.Y.Z that is not part of a longer version, with the boundaries of token()
 ANY_VERSION = re.compile(r"(?<![0-9])(?<![0-9]\.)\d+\.\d+\.\d+(?![0-9A-Za-z]|\.[0-9]|[-+][0-9A-Za-z])")
 HEADING = re.compile(r"(#{1,6})[ \t]")
 REFERENCE = re.compile(r"\[([^\]]+)\]:[ \t]*(\S.*?)\s*$")
+# what --rename does not rewrite but reads as a heading: an indented `#` heading, a line that is bold from start
+# to end (a date may follow), an HTML heading, and the title of a setext heading (not indented, no list or quote)
+OTHER_HEADING = re.compile(
+    r" {1,3}#{1,6}[ \t]|[ \t]*<[hH][1-6]"
+    r"|[ \t]*(\*\*|__)(?:(?!\1).)+\1(?:[ \t]*[-\u2013\u2014(/:]?[ \t]*\d{4}-\d{2}-\d{2}\)?)?[ \t]*$")
+NOT_A_TITLE = re.compile(r"[ \t]|[-*+>][ \t]|\d+[.)][ \t]")
+UNDERLINE = re.compile(r" {0,3}(=+|-+)[ \t]*\r?\n?$")
 
 
 class Refused(Exception):
@@ -73,9 +126,13 @@ def ending(line):
     return line[len(line.rstrip("\r\n")):]
 
 
+def lines_of(text):
+    return re.findall(r"[^\n]*\n|[^\n]+$", text)
+
+
 def split(text):
     """(body, tail): the tail starts at the first link reference of the trailing references and blanks."""
-    lines = re.findall(r"[^\n]*\n|[^\n]+$", text)
+    lines = lines_of(text)
     if lines and not lines[-1].endswith("\n"):
         lines[-1] += "\r\n" if "\r\n" in text else "\n"
     start = len(lines)
@@ -255,22 +312,157 @@ def merge(ancestor, ours, theirs, start, pr, base, new):
     return text
 
 
-def stage(number, path):
-    shown = subprocess.run(["git", "show", f":{number}:{path}"], capture_output=True)
-    if shown.returncode != 0:
-        raise Refused(f"stage {number} cannot be read")
+def rename(base, head, version, new_version):
+    """(renamed text, None), (None, None) when there is nothing to rename, or (None, the reason)."""
     try:
-        return shown.stdout.decode("utf-8")
+        return renamed(base, head, version, new_version), None
+    except Refused as refusal:
+        return None, str(refusal)
+
+
+def adds_version(base_body, base_tail, head_body, head_tail, version):
+    def headings(body):
+        return Counter(line.rstrip("\r\n") for line in body if level(line) and names(line, version))
+
+    def labels(tail):
+        return {match.group(1) for match in map(REFERENCE.match, tail) if match} & {version, "v" + version}
+
+    return bool(headings(head_body) - headings(base_body) or labels(head_tail) - labels(base_tail))
+
+
+def other_headings(body, version):
+    """The lines that name <version> as a heading of a form that is not rewritten (setext included)."""
+    return Counter(line.rstrip("\r\n") for line, below in zip(body, body[1:] + [""])
+                   if names(line, version) and not level(line)
+                   and (OTHER_HEADING.match(line.rstrip("\r\n"))
+                        or UNDERLINE.match(below) and not NOT_A_TITLE.match(line)))
+
+
+def renamed(base, head, version, new):
+    """The head's text with the pull request's section renamed, or None when there is none."""
+    if not all(VERSION.fullmatch(value) for value in (version, new)):
+        raise Refused("a version is not a plain X.Y.Z")
+    if not number(new) > number(version):
+        raise Refused("the new version is not above the version")
+    base_body, base_tail = split(base)
+    head_body, head_tail = split(head)
+    if other_headings(head_body, version) - other_headings(base_body, version):
+        raise Refused(f"the PR adds a heading for {version} in a form that is not renamed")
+    if not adds_version(base_body, base_tail, head_body, head_tail, version):
+        return None
+    if any(level(line) and names(line, version) for line in base_body):
+        raise Refused(f"the base already has a heading for {version}")
+    blocks = inserted(base_body, head_body, version, "PR")
+    if len(blocks) != 1:
+        raise Refused("the place of the PR's section is ambiguous")
+    position, (block, _) = next(iter(blocks.items()))
+    depth = level(block[0])
+    if any(0 < level(line) <= depth and ANY_VERSION.search(line) for line in base_body[:position]):
+        raise Refused("the PR's section is below an older version heading")
+    if any(found != version for found in ANY_VERSION.findall(block[0])):
+        raise Refused("the PR's heading also names another version")
+    lines = lines_of(head)
+    lines[position] = replace(lines[position], {version: new})
+
+    old = references(base_tail, "base")
+    refs = references(head_tail, "PR")
+    added = [name for name in refs if name not in old]
+    if len(added) > 1 or any(name not in (version, "v" + version) for name in added):
+        raise Refused(f"the PR adds link references other than one for {version}")
+    restored = []
+    labels = set()
+    for index, line in enumerate(head_tail, len(head_body)):
+        match = REFERENCE.match(line)
+        if not match:
+            restored.append(line)
+            continue
+        name, target = match.group(1), match.group(2)
+        label, wanted = name, target
+        if name in added:
+            others = set(ANY_VERSION.findall(target)) - {version}
+            if not names(target, version) or len(others) > 1:
+                raise Refused(f"the target of the link reference [{name}] does not fit {version}")
+            label = replace(name, {version: new})
+            wanted = replace(target, {version: new, **{other: version for other in others}})
+        else:
+            before = old[name][0]
+            restored.append(old[name][1])
+            if target != before:
+                others = set(ANY_VERSION.findall(before)) - {version}
+                moved = [other for other in others if replace(before, {other: version}) == target]
+                if len(moved) != 1:
+                    raise Refused(f"the PR changes the link reference [{name}] in another way")
+                wanted = replace(before, {moved[0]: new})
+        if label in labels:
+            raise Refused(f"the link reference [{label}] would be there twice")
+        labels.add(label)
+        original = lines[index]
+        lines[index] = (original[:match.start(1)] + label + original[match.end(1):match.start(2)]
+                        + wanted + original[match.end(2):])
+    if restored != base_tail:
+        raise Refused("the PR changes the link references in another way")
+    return "".join(lines)
+
+
+def show(spec, label):
+    shown = subprocess.run(["git", "show", spec], capture_output=True)
+    if shown.returncode != 0:
+        raise Refused(f"{label} cannot be read")
+    return shown.stdout
+
+
+def decode(data, label):
+    try:
+        return data.decode("utf-8")
     except UnicodeDecodeError:
-        raise Refused(f"stage {number} is not UTF-8")
+        raise Refused(f"{label} is not UTF-8")
+
+
+def stage(number, path):
+    return decode(show(f":{number}:{path}", f"stage {number}"), f"stage {number}")
+
+
+def rename_main(argv):
+    check = argv[:1] == ["--check"]
+    args = argv[1:] if check else argv
+    if len(args) != 4 or any("'" in arg or arg.startswith('"') for arg in args[:2]):
+        print(USAGE, file=sys.stderr)
+        return 2
+    path, ref, version, new = args
+    try:
+        head = show(f"HEAD:{path}", "the file on HEAD")
+        base = decode(show(f"{ref}:{path}", "the file on the base"), "the file on the base")
+        text, reason = rename(base, decode(head, "the file on HEAD"), version, new)
+        if text is not None:
+            try:
+                with open(path, "rb") as handle:
+                    current = handle.read()
+            except FileNotFoundError:
+                current = None
+            if current != head:
+                raise Refused("the file in the working tree differs from HEAD")
+    except Refused as refusal:
+        text, reason = None, str(refusal)
+    if reason:
+        print(f"REFUSED\t{path}\t{reason}")
+        return 1
+    if text is None:
+        print(f"UNCHANGED\t{path}")
+        return 0
+    if not check:
+        with open(path, "wb") as handle:
+            handle.write(text.encode("utf-8"))
+    print(f"RENAMED\t{path}\t{version}\t{new}")
+    return 0
 
 
 def main(argv):
+    if argv[:1] == ["--rename"]:
+        return rename_main(argv[1:])
     check = argv[:1] == ["--check"]
     args = argv[1:] if check else argv
     if len(args) != 5 or "'" in args[0] or args[0].startswith('"'):
-        print("usage: changelog-merge.py [--check] <path> <start-version> <pr-version> <base-version> <new-version>",
-              file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return 2
     path, start, pr, base, new = args
     try:
