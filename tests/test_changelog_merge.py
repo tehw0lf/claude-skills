@@ -579,6 +579,47 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(self.run_merge_rename(), (0, "UNCHANGED\tCHANGELOG.md\n"))
         self.assertEqual((self.root / "CHANGELOG.md").read_text(), merged)
 
+    def clean_version(self, mine):
+        """An unfinished merge of `main` into `pr` with both sides at 1.0.1 in the version file, so that only
+        another file conflicts."""
+        def write(version, other, changelog=None):
+            (self.root / "version.txt").write_text(version + "\n")
+            (self.root / "other.txt").write_text(other + "\n")
+            if changelog is not None:
+                (self.root / "CHANGELOG.md").write_text(changelog)
+            self.git("add", "-A")
+            self.git("commit", "-q", "-m", "c")
+
+        self.git("init", "-q")
+        self.git("symbolic-ref", "HEAD", "refs/heads/main")
+        write("1.0.0", "old", log(tail=refs("1.0.0")))
+        self.git("checkout", "-q", "-b", "pr")
+        write("1.0.1", "mine", mine)
+        self.git("checkout", "-q", "main")
+        write("1.0.1", "theirs")
+        self.git("checkout", "-q", "pr")
+        self.git("merge", "--no-ff", "--no-commit", "main", expect=1)
+        unmerged = subprocess.run(["git", "diff", "--name-only", "--diff-filter=U"], cwd=self.root,
+                                  env=self.env, capture_output=True, text=True).stdout
+        self.assertEqual(unmerged, "other.txt\n")
+
+    def test_rename_during_a_merge_with_a_cleanly_merged_version_file(self):
+        mine = log(section("1.0.1", "mine"), tail=refs("1.0.1", ("1.0.0", "1.0.1")))
+        self.clean_version(mine)
+
+        def run(*options):
+            done = subprocess.run([sys.executable, str(SCRIPT), "--rename", *options, "CHANGELOG.md",
+                                   "main", "1.0.1", "1.0.2", "1.0.1"],
+                                  cwd=self.root, env=self.env, capture_output=True, text=True)
+            return done.returncode, done.stdout
+
+        line = "RENAMED\tCHANGELOG.md\t1.0.1\t1.0.2\n"
+        self.assertEqual(run("--check"), (0, line))
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), mine)
+        self.assertEqual(run(), (0, line))
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(),
+                         log(section("1.0.2", "mine"), tail=refs("1.0.2", ("1.0.1", "1.0.2"))))
+
 
 if __name__ == "__main__":
     unittest.main()
