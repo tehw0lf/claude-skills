@@ -41,8 +41,8 @@ only when:
     branch's line with the base version replaced by the new one.
 Every other difference is refused, except two of formatting, which resolve and are not carried over from the
 pull request: a final newline it added or removed, and changed spacing in a reference line it moves.
-Lines of a fenced code block (backticks or tildes, also one that starts on a list item's line and then ends with
-that item at the latest; its fence lines included) are not read as headings; a section whose fence is still open at its end is refused.
+Lines of a fenced code block (backticks or tildes, also one inside a list item, which
+ends with that item at the latest; its fence lines included) are not read as headings; a section whose fence is still open at its end is refused.
 
 The second form (--rename) gives the pull request's section a new version without moving it. Run in the
 checkout root. It compares `git show <base-ref>:<path>` with `git show HEAD:<path>`; <version> is the value
@@ -106,8 +106,12 @@ VERSION = re.compile(r"\d+\.\d+\.\d+")
 # a plain X.Y.Z that is not part of a longer version, with the boundaries of token()
 ANY_VERSION = re.compile(r"(?<![0-9])(?<![0-9]\.)\d+\.\d+\.\d+(?![0-9A-Za-z]|\.[0-9]|[-+][0-9A-Za-z])")
 HEADING = re.compile(r"(#{1,6})[ \t]")
-# the opening line of a fenced code block: the fence may follow list markers; a backtick fence has no backtick after it
-FENCE = re.compile(r"( {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]{1,4})*)(`{3,}(?=[^`]*$)|~{3,})")
+# list markers at the start of a line (none for another line), and the line that breaks a list instead
+MARKERS = re.compile(r"[ \t]*(?:(?:[-+*]|\d{1,9}[.)])(?:[ \t]{1,4}|$))*")
+MARKER = re.compile(r"(?:[-+*]|\d{1,9}[.)])(?:[ \t]{1,4}|$)")
+BREAK = re.compile(r"[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*")
+# the opening of a fenced code block, behind them; a backtick fence has no backtick after it
+FENCE = re.compile(r"`{3,}(?=[^`]*$)|~{3,}")
 REFERENCE = re.compile(r"\[([^\]]+)\]:[ \t]*(\S.*?)\s*$")
 # what --rename does not rewrite but reads as a heading: an indented `#` heading, a line that is bold from start
 # to end (a date may follow), an HTML heading, and the title of a setext heading (not indented, no list or quote)
@@ -172,29 +176,54 @@ def indentation(text):
 def fenced(lines):
     """For each line whether it belongs to a fenced code block.
 
-    An unclosed fence runs to the last line. One that starts behind a list marker ends with the list item, before
-    the first line that is not blank and is indented less than the item's text.
+    An unclosed fence runs to the last line. One inside a list item (on the marker's line or indented below it) ends
+    with the item, before the first line that is not blank and is indented less than the item's text.
     """
     result = []
     closing = None
-    width = 0  # the column of the list item's text, 0 for a fence without a list marker
+    width = 0  # the column of the text of the list item that holds the open fence, 0 outside a list
+    items = []  # the text columns of the open list items, outermost first
+    bare = False  # whether the line before is a list marker without text, whose item a blank line ends
+    closed = True  # whether the line before is blank or one that no paragraph continues
     for line in lines:
         text = line.rstrip("\r\n")
-        if closing and text.strip() and indentation(text) < width:
+        blank, indent = not text.strip(), indentation(text)
+        if closing and not blank and indent < width:
             closing = None
+            closed = True  # no paragraph continues a fence, so this line ends the item
         if closing:
             result.append(True)
-            if closing.fullmatch(text):
+            if indent <= width + 3 and closing.fullmatch(text.lstrip(" \t")):
                 closing = None
+            closed = True
             continue
-        match = FENCE.match(text)
-        result.append(match is not None)
-        if match:
-            prefix, fence = match.groups()
-            # behind a list marker the closing fence is indented to the item's text
-            width = len(prefix.expandtabs(4)) if prefix.strip() else 0
-            indent = width + 3
-            closing = re.compile(f" {{0,{indent}}}{fence[0]}{{{len(fence)},}}[ \\t]*")
+        prefix = "" if BREAK.fullmatch(text) else MARKERS.match(text).group()
+        marked = bool(prefix.strip())
+        start = len(prefix) if marked else len(text) - len(text.lstrip(" \t"))
+        opening = FENCE.match(text, start)
+        # a line that only continues a paragraph leaves the list items open
+        heading = HEADING.match(text[start:])
+        thematic = BREAK.fullmatch(text) is not None
+        if not blank and (closed or marked or opening or heading or thematic):
+            while items and items[-1] > indent:
+                items.pop()
+        outer = max((column for column in items if column <= indent), default=0)
+        if indent > outer + 3:  # an indented code block or a paragraph's continuation
+            opening, marked = None, False
+        if marked:
+            for marker in MARKER.finditer(prefix):
+                end = prefix[:marker.end()]
+                outer = len(end.expandtabs(4)) + (not end.endswith((" ", "\t")))
+                items.append(outer)
+        elif blank and bare:
+            items.pop()
+        bare = marked and not text[len(prefix):].strip()
+        result.append(opening is not None)
+        if opening:
+            fence = opening.group()
+            width = outer
+            closing = re.compile(f"{fence[0]}{{{len(fence)},}}[ \\t]*")
+        closed = blank or bool(heading) or thematic
     return result
 
 

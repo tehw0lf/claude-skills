@@ -451,6 +451,44 @@ class Fences(unittest.TestCase):
         lines = ["- ```\n", "  code\n", "\n", "## [1.0.0]\n"]
         self.assertEqual(module.fenced(lines), [True, True, True, False])
 
+    def test_a_fence_below_a_list_marker(self):
+        base = log()
+        # closed by a fence indented up to three spaces more than the item's text: nothing below is hidden
+        mine = section("1.0.1", "run\n\n  ```\n  make\n    ```")
+        head = HEAD + "- run\n\n  ```\n  make\n    ```\n\n" + section("1.0.1", "mine") + OLD
+        self.assertEqual(module.fenced(head.splitlines(True))[-1], False)
+        self.assertEqual(module.rename(base, log(mine), "1.0.1", "1.0.2"),
+                         (log(mine.replace("## [1.0.1]", "## [1.0.2]")), None))
+        self.assertNotEqual(module.rename(base, head, "1.0.1", "1.0.2"), (None, None))
+        # content in the first column ends the item and its fence: a real heading inside the section
+        for name, entry in {"below a marker": "run\n\n  ```\n# install\n  ```",
+                            "below a number": "a\n\n1. run\n   ~~~\n# install\n   ~~~"}.items():
+            with self.subTest(name):
+                text, reason = module.rename(base, log(section("1.0.1", entry)), "1.0.1", "1.0.2")
+                self.assertIsNone(text)
+                self.assertIn("not the merge base plus", reason)
+
+    def test_the_lines_of_a_fence(self):
+        for name, lines, wanted in (
+                ("nested item", ["- a\n", "  - b\n", "\n", "    ```\n", "    # c\n", "    ```\n", "d\n"],
+                 [False, False, False, True, True, True, False]),
+                ("indented without a list", ["  ```\n", "# c\n", "  ```\n", "d\n"], [True, True, True, False]),
+                ("after a list has ended", ["- a\n", "\n", "b\n", "\n", "  ```\n", "# c\n", "  ```\n"],
+                 [False, False, False, False, True, True, True]),
+                ("lazy line keeps the item", ["- a\n", "b\n", "  ```\n", "# c\n"], [False, False, True, False]),
+                ("indented code", ["    ```\n", "d\n"], [False, False]),
+                ("markers on one line", ["- - ```\n", "  ```\n", "# c\n"], [True, True, False]),
+                ("empty item before a blank line", ["-\n", "\n", "  ```\n", "# c\n"], [False, False, True, True]),
+                ("fence ended by its item", ["- ```\n", "text\n", "  ```\n", "## c\n"], [True, False, True, True]),
+                ("after an indented heading", ["- a\n", "\n", "  # c\n", "b\n", "  ```\n", "## c\n"],
+                 [False, False, False, False, True, True]),
+                ("a break ends the list", ["- a\n", "* * *\n", "  ~~~\n", "# c\n"], [False, False, True, True]),
+                ("after a heading behind a marker", ["- ## a\n", "b\n", "  ```\n", "# c\n"],
+                 [False, False, True, True]),
+                ("thematic break", ["* * *\n", "  ```\n", "# c\n"], [False, True, True])):
+            with self.subTest(name):
+                self.assertEqual(module.fenced(lines), wanted)
+
     def test_refused_unclosed_fence(self):
         mine, theirs = section("1.0.1", "mine\n\n```\ncode"), section("1.0.1", "theirs")
         for name, ancestor, ours, other in (
