@@ -96,6 +96,10 @@ class Resolved(unittest.TestCase):
         self.check(HEAD, HEAD + "## 1.0.1\n\n- mine\n", HEAD + "## 1.0.1\n\n- theirs\n",
                    HEAD + "## 1.0.2\n\n- mine\n\n## 1.0.1\n\n- theirs\n")
 
+    def test_a_minor_bump_of_the_base_only(self):
+        self.check(log(), log(section("1.0.1", "mine")), log(section("1.1.0", "theirs")),
+                   log(section("1.1.1", "mine"), section("1.1.0", "theirs")), base="1.1.0", new="1.1.1")
+
 
 class Refused(unittest.TestCase):
     mine = log(section("1.0.1", "mine"))
@@ -106,6 +110,12 @@ class Refused(unittest.TestCase):
                                       start, pr, base, new)
         self.assertIsNone(text)
         self.assertTrue(reason)
+
+    def test_a_minor_bump_of_the_pr(self):
+        self.check(ours=log(section("1.1.0", "mine")), pr="1.1.0")
+
+    def test_a_major_bump_of_the_pr(self):
+        self.check(ours=log(section("2.0.0", "mine")), pr="2.0.0")
 
     def test_the_pr_side_edits_an_existing_line(self):
         self.check(ours=self.mine.replace("- old", "- changed"))
@@ -403,9 +413,9 @@ class CommandLine(unittest.TestCase):
         self.git("merge", "--no-ff", "--no-commit", "main", expect=1)
         return (self.root / "CHANGELOG.md").read_text()
 
-    def run_script(self, *options):
+    def run_script(self, *options, pr="1.0.1"):
         return subprocess.run([sys.executable, str(SCRIPT), *options, "CHANGELOG.md",
-                               "1.0.0", "1.0.1", "1.0.1", "1.0.2"],
+                               "1.0.0", pr, "1.0.1", "1.0.2"],
                               cwd=self.root, env=self.env, capture_output=True, text=True)
 
     def test_check_then_write(self):
@@ -425,6 +435,13 @@ class CommandLine(unittest.TestCase):
         done = self.run_script()
         self.assertEqual(done.returncode, 1)
         self.assertTrue(done.stdout.startswith("REFUSED\tCHANGELOG.md\t"), done.stdout)
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), conflicted)
+
+    def test_a_minor_bump_of_the_pr_leaves_the_file(self):
+        conflicted = self.conflict(log(section("1.1.0", "mine")), log(section("1.0.1", "theirs")))
+        done = self.run_script(pr="1.1.0")
+        self.assertEqual((done.returncode, done.stdout),
+                         (1, "REFUSED\tCHANGELOG.md\tthe PR's version 1.1.0 is not a patch bump of 1.0.0\n"))
         self.assertEqual((self.root / "CHANGELOG.md").read_text(), conflicted)
 
     def merged(self, mine):

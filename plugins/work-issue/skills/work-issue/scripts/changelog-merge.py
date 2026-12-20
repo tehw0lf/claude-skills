@@ -21,7 +21,8 @@ Exit 2: usage error (also a path that contains `'` or starts with `"`). Any othe
 The resolved text is the default branch's file with the pull request's section inserted directly
 above the default branch's topmost new section, its heading renamed to <new-version>. It is accepted
 only when:
-  - all four versions are plain X.Y.Z, pr and base are above start, new is above base
+  - all four versions are plain X.Y.Z, pr and base are above start, pr differs from start only in the patch
+    (the base may differ in any part), new is above base
   - each side inserted exactly one block at the same place of the merge base's text, in front of a
     heading of the same or a higher level or at the end; the block starts with a Markdown heading
     that names that side's version and holds no heading of a higher level
@@ -296,6 +297,8 @@ def merge(ancestor, ours, theirs, start, pr, base, new):
     first, second, third, fourth = map(number, versions)
     if not (second > first and third > first and fourth > third):
         raise Refused("the versions are not start < PR and start < base < new")
+    if second[:2] != first[:2]:
+        raise Refused(f"the PR's version {pr} is not a patch bump of {start}")
     old_body, old_tail = split(ancestor)
     pr_body, pr_tail = split(ours)
     base_body, base_tail = split(theirs)
