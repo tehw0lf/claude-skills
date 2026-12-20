@@ -620,6 +620,18 @@ class CommandLine(unittest.TestCase):
         self.assertEqual((self.root / "CHANGELOG.md").read_text(),
                          log(section("1.0.2", "mine"), tail=refs("1.0.2", ("1.0.1", "1.0.2"))))
 
+    def test_rename_sees_a_section_the_base_added_too_only_against_the_merge_base(self):
+        mine = log(section("1.0.1", "mine"))
+        self.merged(mine)
+        self.git("checkout", "-q", "main")
+        self.commit(mine)
+        self.git("checkout", "-q", "pr")
+        self.assertEqual(self.run_rename("--check"), (0, "UNCHANGED\tCHANGELOG.md\n"))
+        done = subprocess.run([sys.executable, str(SCRIPT), "--rename", "--check", "CHANGELOG.md",
+                               "main~1", "1.0.1", "1.0.2"],
+                              cwd=self.root, env=self.env, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout), (0, "RENAMED\tCHANGELOG.md\t1.0.1\t1.0.2\n"))
+
 
 if __name__ == "__main__":
     unittest.main()
