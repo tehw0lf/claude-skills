@@ -49,9 +49,12 @@ link reference compares from; without it <version>. It has two uses:
   - on a pull request's head that already contains the default branch (no merge in progress) and whose
     version the base already holds, so the version files are bumped again; without <previous-version>
   - during an unfinished merge of the default branch whose changelog merged cleanly while the version file
-    conflicts (HEAD is then the pull request's head); <previous-version> is the default branch's version. A
-    changelog with a section of the pull request is refused when the merge changed the file: the head is
-    then not the base plus that section, or the file differs from HEAD:<path>
+    beside it conflicts, or merged cleanly and gets a new value (HEAD is then the pull request's head);
+    <previous-version> is the default branch's version. A changelog with a section of the pull request is
+    refused when the merge changed the file: the head is then not the base plus that section, or the file
+    differs from HEAD:<path>. One exception: a heading line that <base-ref> has too is not seen as the pull
+    request's, so where the default branch added the same one and the pull request adds no link reference
+    labelled <version> or v<version> that <base-ref> lacks, the output is UNCHANGED
 
 Output, one tab-separated line on stdout:
   RENAMED    <path>  <version>  <new-version>
