@@ -41,8 +41,8 @@ only when:
     branch's line with the base version replaced by the new one.
 Every other difference is refused, except two of formatting, which resolve and are not carried over from the
 pull request: a final newline it added or removed, and changed spacing in a reference line it moves.
-Lines of a fenced code block (backticks or tildes, also one that starts on a list item's line; its fence lines
-included) are not read as headings; a section whose fence is still open at its end is refused.
+Lines of a fenced code block (backticks or tildes, also one that starts on a list item's line and then ends with
+that item at the latest; its fence lines included) are not read as headings; a section whose fence is still open at its end is refused.
 
 The second form (--rename) gives the pull request's section a new version without moving it. Run in the
 checkout root. It compares `git show <base-ref>:<path>` with `git show HEAD:<path>`; <version> is the value
@@ -164,12 +164,24 @@ def level(line):
     return len(match.group(1)) if match else 0
 
 
+def indentation(text):
+    text = text.expandtabs(4)
+    return len(text) - len(text.lstrip(" "))
+
+
 def fenced(lines):
-    """For each line whether it belongs to a fenced code block; an unclosed fence runs to the last line."""
+    """For each line whether it belongs to a fenced code block.
+
+    An unclosed fence runs to the last line. One that starts behind a list marker ends with the list item, before
+    the first line that is not blank and is indented less than the item's text.
+    """
     result = []
     closing = None
+    width = 0  # the column of the list item's text, 0 for a fence without a list marker
     for line in lines:
         text = line.rstrip("\r\n")
+        if closing and text.strip() and indentation(text) < width:
+            closing = None
         if closing:
             result.append(True)
             if closing.fullmatch(text):
@@ -180,7 +192,8 @@ def fenced(lines):
         if match:
             prefix, fence = match.groups()
             # behind a list marker the closing fence is indented to the item's text
-            indent = len(prefix) + 3 if prefix.strip() else 3
+            width = len(prefix.expandtabs(4)) if prefix.strip() else 0
+            indent = width + 3
             closing = re.compile(f" {{0,{indent}}}{fence[0]}{{{len(fence)},}}[ \\t]*")
     return result
 

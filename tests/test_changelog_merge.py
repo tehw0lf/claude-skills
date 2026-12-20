@@ -395,8 +395,8 @@ class Fences(unittest.TestCase):
         "tildes": "~~~\n# install the package\n~~~\n",
         "longer closing fence": "````\n```\n# install the package\n`````  \n",
         "other fence inside": "```\n~~~\n# install the package\n```\n",
-        "on a list marker line": "- ```sh\n# install the package\n  ```\n",
-        "on a numbered marker line": "10. ~~~\n# install the package\n    ~~~\n",
+        "on a list marker line": "- ```sh\n  # install the package\n\n  ```\n",
+        "on a numbered marker line": "10. ~~~\n    # install the package\n    ~~~\n",
     }
 
     def test_resolved_and_renamed(self):
@@ -434,6 +434,22 @@ class Fences(unittest.TestCase):
         mine = section("1.0.1", "```make``` works")
         self.assertEqual(module.rename(log(), log(mine), "1.0.1", "1.0.2"),
                          (log(section("1.0.2", "```make``` works")), None))
+
+    def test_a_fence_in_a_list_item_ends_with_the_item(self):
+        for name, entry in {
+            "a heading in the item's fence": "- ```sh\n# install the package\n  ```",
+            "closing fence not indented": "- ```sh\n  code\n```",
+            "numbered, content below the text column": "10. ~~~\n  # install\n# more\n    ~~~",
+        }.items():
+            mine, theirs = section("1.0.1", "mine\n\n" + entry), section("1.0.1", "theirs")
+            with self.subTest(name):
+                for text, reason in (module.resolve(log(), log(mine), log(theirs), "1.0.0", "1.0.1", "1.0.1", "1.0.2"),
+                                     module.rename(log(), log(mine), "1.0.1", "1.0.2")):
+                    self.assertIsNone(text)
+                    self.assertIn("not the merge base plus", reason)
+        # without a closing fence the item's end closes the block, so what follows is read again
+        lines = ["- ```\n", "  code\n", "\n", "## [1.0.0]\n"]
+        self.assertEqual(module.fenced(lines), [True, True, True, False])
 
     def test_refused_unclosed_fence(self):
         mine, theirs = section("1.0.1", "mine\n\n```\ncode"), section("1.0.1", "theirs")
