@@ -485,9 +485,19 @@ class Fences(unittest.TestCase):
                 ("a break ends the list", ["- a\n", "* * *\n", "  ~~~\n", "# c\n"], [False, False, True, True]),
                 ("after a heading behind a marker", ["- ## a\n", "b\n", "  ```\n", "# c\n"],
                  [False, False, True, True]),
+                ("a number that does not interrupt", ["a:\n", "2. ```sh\n", "```\n", "## c\n"],
+                 [False, False, True, True]),
                 ("thematic break", ["* * *\n", "  ```\n", "# c\n"], [False, True, True])):
             with self.subTest(name):
                 self.assertEqual(module.fenced(lines), wanted)
+
+    def test_nothing_found_but_a_fence_is_open(self):
+        # the lone fence line of the comment is read as a fence and hides the PR's section
+        above = "<!--\n```\n-->\n\n"
+        head = HEAD + above
+        text, reason = module.rename(log(head=head), log(section("1.0.1", "mine"), head=head), "1.0.1", "1.0.2")
+        self.assertIsNone(text)
+        self.assertIn("a code fence is open", reason)
 
     def test_refused_unclosed_fence(self):
         mine, theirs = section("1.0.1", "mine\n\n```\ncode"), section("1.0.1", "theirs")

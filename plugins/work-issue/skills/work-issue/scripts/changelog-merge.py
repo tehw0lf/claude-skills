@@ -42,7 +42,9 @@ only when:
 Every other difference is refused, except two of formatting, which resolve and are not carried over from the
 pull request: a final newline it added or removed, and changed spacing in a reference line it moves.
 Lines of a fenced code block (backticks or tildes, also one inside a list item, which
-ends with that item at the latest; its fence lines included) are not read as headings; a section whose fence is still open at its end is refused.
+ends with that item at the latest; its fence lines included) are not read as headings; a section whose fence is still open at its end is refused. Fences and list
+items are read line by line, not by a Markdown parser: block quotes, HTML blocks (a lone fence line in a comment
+counts as a fence) and some list forms can be read differently from how CommonMark renders them.
 
 The second form (--rename) gives the pull request's section a new version without moving it. Run in the
 checkout root. It compares `git show <base-ref>:<path>` with `git show HEAD:<path>`; <version> is the value
@@ -68,7 +70,8 @@ Output, one tab-separated line on stdout:
 Exit 2 as above (also for a base ref that contains `'` or starts with `"`).
 
 Lines of a fenced code block are not read as headings here either, and a section whose fence is still open
-at its end is refused.
+at its end is refused. Where <version> would be found nowhere (UNCHANGED) but the head's body ends inside a
+fenced block as read here, the head is REFUSED, because a fence line read wrongly could hide the section.
 
 A section is recognised by a `#` heading in the first column. The head is REFUSED when it adds a line that
 names <version> and is one of these: a `#` heading indented by one to three spaces; a line that is bold
@@ -199,6 +202,8 @@ def fenced(lines):
             continue
         prefix = "" if BREAK.fullmatch(text) else MARKERS.match(text).group()
         marked = bool(prefix.strip())
+        if marked and not closed and not items and re.match(r"[ \t]*(?!1[.)])\d", prefix):
+            prefix, marked = "", False  # a number other than 1 does not interrupt a paragraph
         start = len(prefix) if marked else len(text) - len(text.lstrip(" \t"))
         opening = FENCE.match(text, start)
         # a line that only continues a paragraph leaves the list items open
@@ -443,6 +448,8 @@ def renamed(base, head, version, new, previous=None):
     if other_headings(head_body, version) - other_headings(base_body, version):
         raise Refused(f"the PR adds a heading for {version} in a form that is not renamed")
     if not adds_version(base_body, base_tail, head_body, head_tail, version):
+        if fenced(head_body + [""])[-1]:
+            raise Refused("a code fence is open at the end of the body, a section could be hidden in it")
         return None
     base_levels = levels(base_body)
     if any(depth and names(line, version) for line, depth in zip(base_body, base_levels)):
