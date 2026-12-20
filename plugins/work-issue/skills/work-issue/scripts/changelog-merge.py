@@ -41,6 +41,8 @@ only when:
     branch's line with the base version replaced by the new one.
 Every other difference is refused, except two of formatting, which resolve and are not carried over from the
 pull request: a final newline it added or removed, and changed spacing in a reference line it moves.
+Lines of a fenced code block (backticks or tildes, also one that starts on a list item's line; its fence lines
+included) are not read as headings; a section whose fence is still open at its end is refused.
 
 The second form (--rename) gives the pull request's section a new version without moving it. Run in the
 checkout root. It compares `git show <base-ref>:<path>` with `git show HEAD:<path>`; <version> is the value
@@ -64,6 +66,9 @@ Output, one tab-separated line on stdout:
   REFUSED    <path>  <reason>
              exit 1; the file is untouched
 Exit 2 as above (also for a base ref that contains `'` or starts with `"`).
+
+Lines of a fenced code block are not read as headings here either, and a section whose fence is still open
+at its end is refused.
 
 A section is recognised by a `#` heading in the first column. The head is REFUSED when it adds a line that
 names <version> and is one of these: a `#` heading indented by one to three spaces; a line that is bold
@@ -101,6 +106,8 @@ VERSION = re.compile(r"\d+\.\d+\.\d+")
 # a plain X.Y.Z that is not part of a longer version, with the boundaries of token()
 ANY_VERSION = re.compile(r"(?<![0-9])(?<![0-9]\.)\d+\.\d+\.\d+(?![0-9A-Za-z]|\.[0-9]|[-+][0-9A-Za-z])")
 HEADING = re.compile(r"(#{1,6})[ \t]")
+# the opening line of a fenced code block: the fence may follow list markers; a backtick fence has no backtick after it
+FENCE = re.compile(r"( {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]{1,4})*)(`{3,}(?=[^`]*$)|~{3,})")
 REFERENCE = re.compile(r"\[([^\]]+)\]:[ \t]*(\S.*?)\s*$")
 # what --rename does not rewrite but reads as a heading: an indented `#` heading, a line that is bold from start
 # to end (a date may follow), an HTML heading, and the title of a setext heading (not indented, no list or quote)
@@ -157,22 +164,49 @@ def level(line):
     return len(match.group(1)) if match else 0
 
 
+def fenced(lines):
+    """For each line whether it belongs to a fenced code block; an unclosed fence runs to the last line."""
+    result = []
+    closing = None
+    for line in lines:
+        text = line.rstrip("\r\n")
+        if closing:
+            result.append(True)
+            if closing.fullmatch(text):
+                closing = None
+            continue
+        match = FENCE.match(text)
+        result.append(match is not None)
+        if match:
+            prefix, fence = match.groups()
+            # behind a list marker the closing fence is indented to the item's text
+            indent = len(prefix) + 3 if prefix.strip() else 3
+            closing = re.compile(f" {{0,{indent}}}{fence[0]}{{{len(fence)},}}[ \\t]*")
+    return result
+
+
+def levels(lines):
+    """The heading level of each line, 0 for a line of a fenced code block."""
+    return [0 if inside else level(line) for line, inside in zip(lines, fenced(lines))]
+
+
 def number(version):
     return tuple(map(int, version.split(".")))
 
 
-def section_versions(block, version, start):
+def section_versions(block, depths, version, start):
     """The versions of the block's sections, newest first, or None when the block is not accepted.
 
-    <version> is the one the first heading names. Without <start> the block is one section only.
+    <depths> are the levels() of the block's lines, <version> is the one the first heading names.
+    Without <start> the block is one section only.
     """
-    depth = level(block[0])
+    depth = depths[0]
     found = [version]
-    for line in block[1:]:
-        if not 0 < level(line) <= depth:
+    for line, own in zip(block[1:], depths[1:]):
+        if not 0 < own <= depth:
             continue
         named = ANY_VERSION.findall(line)
-        if start is None or level(line) < depth or len(named) != 1:
+        if start is None or own < depth or len(named) != 1:
             return None
         if not number(start) < number(named[0]) < number(found[-1]):
             return None
@@ -189,17 +223,20 @@ def inserted(ancestor, side, version, label, start=None):
     if size <= 0:
         raise Refused(f"the {label} side did not add a section")
     found = {}
+    side_levels, ancestor_levels = levels(side), levels(ancestor)
     for position in range(len(ancestor) + 1):
         block = side[position:position + size]
         if side[:position] != ancestor[:position] or side[position + size:] != ancestor[position:]:
             continue
-        depth = level(block[0])
+        depth = side_levels[position]
         if not depth or not names(block[0], version):
             continue
-        versions = section_versions(block, version, start)
+        if fenced(block + [""])[-1]:  # a fence left open would turn what follows into code
+            continue
+        versions = section_versions(block, side_levels[position:position + size], version, start)
         if versions is None:
             continue
-        if position < len(ancestor) and not 0 < level(ancestor[position]) <= depth:
+        if position < len(ancestor) and not 0 < ancestor_levels[position] <= depth:
             continue
         found[position] = (block, versions)
     if not found:
@@ -332,7 +369,8 @@ def rename(base, head, version, new_version, previous=None):
 
 def adds_version(base_body, base_tail, head_body, head_tail, version):
     def headings(body):
-        return Counter(line.rstrip("\r\n") for line in body if level(line) and names(line, version))
+        return Counter(line.rstrip("\r\n") for line, depth in zip(body, levels(body))
+                       if depth and names(line, version))
 
     def labels(tail):
         return {match.group(1) for match in map(REFERENCE.match, tail) if match} & {version, "v" + version}
@@ -342,10 +380,11 @@ def adds_version(base_body, base_tail, head_body, head_tail, version):
 
 def other_headings(body, version):
     """The lines that name <version> as a heading of a form that is not rewritten (setext included)."""
-    return Counter(line.rstrip("\r\n") for line, below in zip(body, body[1:] + [""])
-                   if names(line, version) and not level(line)
+    inside = fenced(body) + [False]
+    return Counter(line.rstrip("\r\n") for index, (line, below) in enumerate(zip(body, body[1:] + [""]))
+                   if not inside[index] and names(line, version) and not level(line)
                    and (OTHER_HEADING.match(line.rstrip("\r\n"))
-                        or UNDERLINE.match(below) and not NOT_A_TITLE.match(line)))
+                        or not inside[index + 1] and UNDERLINE.match(below) and not NOT_A_TITLE.match(line)))
 
 
 def renamed(base, head, version, new, previous=None):
@@ -363,14 +402,16 @@ def renamed(base, head, version, new, previous=None):
         raise Refused(f"the PR adds a heading for {version} in a form that is not renamed")
     if not adds_version(base_body, base_tail, head_body, head_tail, version):
         return None
-    if any(level(line) and names(line, version) for line in base_body):
+    base_levels = levels(base_body)
+    if any(depth and names(line, version) for line, depth in zip(base_body, base_levels)):
         raise Refused(f"the base already has a heading for {version}")
     blocks = inserted(base_body, head_body, version, "PR")
     if len(blocks) != 1:
         raise Refused("the place of the PR's section is ambiguous")
     position, (block, _) = next(iter(blocks.items()))
     depth = level(block[0])
-    if any(0 < level(line) <= depth and ANY_VERSION.search(line) for line in base_body[:position]):
+    if any(0 < own <= depth and ANY_VERSION.search(line)
+           for line, own in zip(base_body[:position], base_levels)):
         raise Refused("the PR's section is below an older version heading")
     if any(found != version for found in ANY_VERSION.findall(block[0])):
         raise Refused("the PR's heading also names another version")

@@ -383,6 +383,70 @@ class Renamed(unittest.TestCase):
                 self.assertIn(wanted, reason)
 
 
+def code(entry, fence="```", indent="", opening=""):
+    opening = opening or indent + fence + "sh\n"
+    return f"- run\n\n{opening}{indent}{entry}\n{indent}{fence}\n"
+
+
+class Fences(unittest.TestCase):
+    # every entry holds a line that would be a heading outside the code block
+    BLOCKS = {
+        "backticks": "```sh\n# install the package\n```\n",
+        "tildes": "~~~\n# install the package\n~~~\n",
+        "longer closing fence": "````\n```\n# install the package\n`````  \n",
+        "other fence inside": "```\n~~~\n# install the package\n```\n",
+        "on a list marker line": "- ```sh\n# install the package\n  ```\n",
+        "on a numbered marker line": "10. ~~~\n# install the package\n    ~~~\n",
+    }
+
+    def test_resolved_and_renamed(self):
+        for name, block in self.BLOCKS.items():
+            for newline in ("\n", "\r\n"):
+                with self.subTest(name, newline=newline):
+                    def text(*sections):
+                        return log(*sections).replace("\n", newline)
+
+                    mine, theirs = section("1.0.1", "mine\n\n" + block), section("1.0.1", "theirs")
+                    renamed = section("1.0.2", "mine\n\n" + block)
+                    self.assertEqual(module.resolve(text(), text(mine), text(theirs), "1.0.0", "1.0.1", "1.0.1",
+                                                    "1.0.2"), (text(renamed, theirs), None))
+                    self.assertEqual(module.rename(text(), text(mine), "1.0.1", "1.0.2"), (text(renamed), None))
+
+    def test_nothing_to_rename(self):
+        head = HEAD + "## [Unreleased]\n\n"
+        for name, entry in {
+            "comment": code("# upgrade to 1.0.1"),
+            "indented in a list item": code("# upgrade to 1.0.1", indent="  "),
+            "setext": "```\n1.0.1\n=====\n```\n",
+            "bold": "```\n**1.0.1**\n```\n",
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(module.rename(log(head=head), log(head=head + entry + "\n"), "1.0.1", "1.0.2"),
+                                 (None, None))
+
+    def test_a_fenced_heading_of_an_older_section_is_none(self):
+        base = log() + "\n" + code("## [1.0.1]")
+        head = log(section("1.0.1", "mine")) + "\n" + code("## [1.0.1]")
+        expected = log(section("1.0.2", "mine")) + "\n" + code("## [1.0.1]")
+        self.assertEqual(module.rename(base, head, "1.0.1", "1.0.2"), (expected, None))
+
+    def test_a_backtick_line_with_backticks_behind_it_opens_nothing(self):
+        mine = section("1.0.1", "```make``` works")
+        self.assertEqual(module.rename(log(), log(mine), "1.0.1", "1.0.2"),
+                         (log(section("1.0.2", "```make``` works")), None))
+
+    def test_refused_unclosed_fence(self):
+        mine, theirs = section("1.0.1", "mine\n\n```\ncode"), section("1.0.1", "theirs")
+        for name, ancestor, ours, other in (
+                ("above a section", log(), log(mine), log(theirs)),
+                ("at the end", HEAD, HEAD + mine, HEAD + theirs)):
+            with self.subTest(name):
+                for text, reason in (module.resolve(ancestor, ours, other, "1.0.0", "1.0.1", "1.0.1", "1.0.2"),
+                                     module.rename(ancestor, ours, "1.0.1", "1.0.2")):
+                    self.assertIsNone(text)
+                    self.assertIn("not the merge base plus", reason)
+
+
 class CommandLine(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
