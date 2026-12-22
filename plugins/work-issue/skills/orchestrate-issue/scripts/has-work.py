@@ -11,10 +11,14 @@ Needs `gh` with the `repo` scope. For each argument, in the given order (the `ow
 `--owner` ones), it lists the open issues that carry the label and stops at the first hit. For
 `owner/repo` that is one `gh issue list` (at most 1000); for `--owner` (an account or an organisation,
 as for run-context.py; a bare word is an error) one issue search (`user:<login>`, archived repositories
-left out, oldest first) of which only the first page of 100 is read. The search index
-can lag behind a label set just before the call, so such an issue is found by the next tick; a search
-that reports itself incomplete or holds more than 1000 results is a failed check (255), and so is one
-with more results than the first page when no issue on that page is a hit. Every listed issue that is not a
+left out, oldest first), read in pages of 100: the next page is requested only when no issue of the pages so far is
+a hit, until there is a hit or all results have been seen. Each further issue without a hit costs one more
+`issue-context.py` run (unless it is an Nx update issue). The search index can lag behind a label set just before the
+call, so such an issue is found by the next tick. Checking a page takes time, and an issue that leaves the search
+meanwhile shifts the later results forward, so an issue at a page boundary can be missed in this check; the next
+tick finds it. A search that reports itself incomplete, holds more than 1000 results or whose pages end before its
+total is a failed check (255), unless a hit on an earlier page ended the check before that page was read. Every
+listed issue that is not a
 recognised Nx update issue (first rule) is read with `issue-context.py` (work-issue skill), and the rule per issue is:
   - a recognised Nx update issue (it carries the label `nx-migrate`, compared case-insensitively, or its title,
     stripped, contains `update` (not preceded by a letter, digit or `_`), whitespace, `nx`, whitespace, `to`,
@@ -97,7 +101,7 @@ Exit codes, as systemd.service(5) reads them for ExecCondition=:
   0    a hit: the unit goes on
   1    no hit: the unit is skipped and is not marked failed
   255  the check itself failed (bad argument, an owner that does not exist, `gh` missing or failing,
-       time-out, an incomplete search, more search results than the first page and no hit on it,
+       time-out, an incomplete search, more than 1000 search results, search pages that end before the total,
        an unexpected error,
        or `issue-context.py` reporting `# SKIPPED account` or `plan`, or `# SKIPPED comments` while it
        printed no `QUESTIONS` line or for any reason but a thread of more than 100 comments, which leaves the
@@ -117,8 +121,8 @@ Exit codes, as systemd.service(5) reads them for ExecCondition=:
 
 List mode (`--all`): the same rules per issue, but every repository is read to its first hit or to its
 end, so that each repository with work gets one line; a repository is done once it has a line, and its
-further issues are not read. For `--owner` every page of the search is read (at most 1000 results), not
-only the first. A failure that belongs to one repository (its `gh issue list`, `issue-context.py` for one
+further issues are not read. For `--owner` every page of the search is read (at most 1000 results) before
+its first issue is decided. A failure that belongs to one repository (its `gh issue list`, `issue-context.py` for one
 of its issues, its required checks or `gh pr checks` on one of its PRs, or an unexpected error while it
 is read) ends that repository with an `ERROR` line and the next one is read; a failure
 that belongs to no repository (bad argument, an owner that cannot be resolved, a search that fails, is
@@ -459,10 +463,10 @@ def held(lines):
     return False
 
 
-def listing(target, label, is_owner, every=False):
-    """([(owner/repo, number, label names, title)], more) for the open issues of the target that carry the label, oldest
-    first; `more` is True when the search holds more than the first page of 100, which the caller reads as a failed
-    check unless one of the page is a hit. With `every` all pages of the search are read and `more` is False."""
+def listing(target, label, is_owner):
+    """Yields the open issues of the target that carry the label, oldest first, as lists of
+    (owner/repo, number, label names, title): one list for a repository, one per search page for an owner. A page
+    is requested only when the caller asks for it."""
     if not is_owner:
         out = run([
             "gh", "issue", "list", "-R", target, "--label", label, "--state", "open",
@@ -474,19 +478,20 @@ def listing(target, label, is_owner, every=False):
             fail(f"gh issue list for {target} did not return JSON")
         if not isinstance(issues, list):
             fail(f"gh issue list for {target} did not return a list")
-        return [
+        yield [
             (target, issue["number"], {entry["name"] for entry in issue["labels"]}, issue.get("title"))
             for issue in sorted(issues, key=lambda item: item["number"])
-        ], False
+        ]
+        return
     login = run(["gh", "api", f"users/{target}", "-q", ".login"]).strip()
     if not login:
         fail(f"cannot resolve {target}")
-    found, number = [], 1
+    seen, number = 0, 1
     while True:
         out = run([
             "gh", "api", "-X", "GET", "search/issues", "-f",
             f'q=label:"{label}" is:issue is:open user:{login} archived:false',
-            "-f", "sort=created", "-f", "order=asc", "-f", "per_page=100", *(["-f", f"page={number}"] if every else []),
+            "-f", "sort=created", "-f", "order=asc", "-f", "per_page=100", "-f", f"page={number}",
         ])
         try:
             page = json.loads(out)
@@ -499,17 +504,20 @@ def listing(target, label, is_owner, every=False):
         total = page.get("total_count")
         if not isinstance(total, int) or total > SEARCH_LIMIT:
             fail(f"the search for {target} holds {total} results, at most {SEARCH_LIMIT} are returned")
+        found = []
         for item in page["items"]:
             match = re.search(r"/repos/([\w.-]+/[\w.-]+)$", item.get("repository_url") or "")
             if not match or not isinstance(item.get("number"), int):
                 fail(f"the search for {target} returned an entry without repository or number")
             found.append((match.group(1), item["number"], {entry["name"] for entry in item["labels"]}, item.get("title")))
-        if not every or len(found) >= total:
-            break
-        if not page["items"]:
-            fail(f"the search for {target} returned {len(found)} of {total} results")
+        yield found
+        seen += len(found)
+        # the total comes first: it can shrink between pages, and then an empty last page is no error
+        if seen >= total:
+            return
+        if not found:
+            fail(f"the search for {target} returned {seen} of {total} results")
         number += 1
-    return found, not every and total > len(found)
 
 
 def hit(repo, number, names, title=None):
@@ -534,14 +542,12 @@ def hit(repo, number, names, title=None):
 
 def first_hit(label, targets, owners):
     for target, is_owner in [(t, False) for t in targets] + [(o, True) for o in owners]:
-        found, more = listing(target, label, is_owner)
-        for repo, number, names, title in found:
-            kind = hit(repo, number, names, title)
-            if kind:
-                print(f"WORK\t{repo}#{number}\t{kind}")
-                sys.exit(0)
-        if more:
-            fail(f"the search for {target} holds more than {len(found)} results and the first {len(found)} are no hit")
+        for page in listing(target, label, is_owner):
+            for repo, number, names, title in page:
+                kind = hit(repo, number, names, title)
+                if kind:
+                    print(f"WORK\t{repo}#{number}\t{kind}")
+                    sys.exit(0)
     print("NONE")
     sys.exit(1)
 
@@ -558,7 +564,7 @@ def every_hit(label, targets, owners):
             if target.lower() in decided:
                 continue
             try:
-                found, _ = listing(target, label, False)
+                found = [entry for page in listing(target, label, False) for entry in page]
             except Failure as failure:
                 error(target, failure)
                 continue
@@ -566,7 +572,8 @@ def every_hit(label, targets, owners):
                 error(target, f"unexpected {type(unexpected).__name__}: {unexpected}")
                 continue
         else:
-            found, _ = listing(target, label, True, every=True)  # a failed search belongs to no repository: 255
+            # every page before the first issue: a failed search belongs to no repository, so 255 and nothing on stdout
+            found = [entry for page in listing(target, label, True) for entry in page]
         for repo, number, names, title in found:
             if repo.lower() in decided:
                 continue
