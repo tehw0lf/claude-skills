@@ -85,7 +85,14 @@ Before the cut is shown, check it and fix what fails:
 - no two parts do the same work
 - the relations have no cycle
 - no part does something the feature does not ask for
-- no part repeats an open issue of `ACCOUNT` (`gh issue list -R <owner/repo> --state open --author <ACCOUNT> --limit 200 --json number,title`); where one does, ask whether that issue should become the sub-issue (`gh issue edit <m> -R <owner/repo> --parent <n>`, unless it has another parent)
+- no part repeats an open issue of `ACCOUNT` (the listing below); where one does and that issue has no parent, ask whether it should become the sub-issue (`gh issue edit <m> -R <owner/repo> --parent <n>`)
+
+```bash
+# the number of issues listed, then number, parent (or -) and title; the feature issue itself is in the list too
+gh issue list -R <owner/repo> --state open --author <ACCOUNT> --limit 1000 --json number,title,parent --jq '"listed \(length)", (.[] | [.number, (.parent.number // "-"), .title] | @tsv)'
+```
+
+An issue whose parent is another issue than `<n>` belongs to something else: never give it a new parent. Name it with that parent and let the user decide what happens to the part that repeats it. Reason: `gh issue edit --parent` replaces an existing parent without a message, which would take the issue out of the other feature. When the listing says `listed 1000`, tell the user that older issues were not compared.
 
 An existing sub-issue is kept as it is: its text is not rewritten, it is not closed and no relation of it is removed. Where the new cut would need that, say so to the user. A sub-issue closed as `not planned` or `duplicate` is named, and its work is cut again only when the user says so.
 
