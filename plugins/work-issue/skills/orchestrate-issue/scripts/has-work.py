@@ -26,10 +26,11 @@ recognised Nx update issue (first rule) is read with `issue-context.py` (work-is
     `orchestrate-issue` and `propose-auto-work` (docs/coupling.md)
   - a blocked issue: no hit, also when it has an own PR or pushed branch. Blocked is a `BLOCKEDBY` line for an
     open issue, or for a closed one whose reason is not `completed`, or a `# SKIPPED blocked-by` line (the
-    blockers could not be read). The first is silent. For the other two the session could only report the
-    issue, so it is named in one line on stderr, with what releases it: a closed blocker needs a person, who
-    removes the "blocked by" relation or closes the blocker as `completed`; unread blockers are tried again at
-    the next check. No exit code or stdout line changes
+    blockers could not be read). An issue with an open blocker is silent, whatever its other blockers are.
+    Without one, the session could only report an issue with one of the other two, so it is named in one line
+    on stderr, with what releases it: a closed blocker needs a person, who removes the "blocked by" relation or
+    closes the blocker as `completed`; unread blockers are tried again at the next check. No exit code or stdout
+    line changes
   - an issue with `needs-decision`: no hit while its newest `QUESTIONS` line is `open`, i.e. it waits
     for the owner. The planner removes the label only after it has read the answer, so a label-only
     test would skip an answered issue for good. The session does not read the label either: it decides
@@ -242,12 +243,12 @@ def blocked(lines):
 
 
 def blocked_notice(repo, number, state, blockers):
-    """The stderr line for a blocked issue that is not silently skipped: states `check` and `unread`."""
+    """The stderr line for a blocked issue without an open blocker: states `check` and `unread`."""
     if state == "check":
         text = (f"closed without `completed`: {', '.join(blockers)}; a person checks whether the issue still "
                 'applies and removes the "blocked by" relation, or closes the blocker as completed')
     else:
-        text = "the blockers could not be read; the issue is taken once they can be"
+        text = "the blockers could not be read; it is decided again once they can be read"
     print(f"has-work.py: {repo}#{number} is blocked: {text}", file=sys.stderr)
 
 
