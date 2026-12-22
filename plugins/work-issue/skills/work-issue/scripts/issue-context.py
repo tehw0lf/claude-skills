@@ -30,6 +30,11 @@ Output, one tab-separated line per fact, in this order:
               permission could not be read, # SKIPPED permission): anyone can open
               a pull request, so its text must not reach the agents. Number, state and relation do not
               depend on the author, so the stop conditions work on every PR
+  BLOCKEDBY <owner/repo#n>  <open|closed>  <completed|not_planned|duplicate|->
+              one line per issue that GitHub's "blocked by" relation names as a blocker of this one, in any
+              repository. The last field is the reason a closed one was closed with; `-` for an open one and
+              for a closed one without such a reason. No title: anyone can write one. A blocker that the token
+              cannot see may not show up at all, without a line and without a `# SKIPPED`
   QUESTIONS <comment id>  <createdAt>  <open|answered>
               the newest question comment written by ACCOUNT: its first line is
               `<!-- work-issue:questions -->`. answered: a later comment by an account with admin, maintain or
@@ -125,7 +130,8 @@ Status lines start with "#":
   # SKIPPED <source>: <reason>     a source that could not be read, or was read only in part; its
                                    lines are missing or incomplete, not empty. Sources: query (GitHub
                                    answered with an error next to the data), labels, assignees,
-                                   account, pull-requests, resume, comments, permission (the role of an
+                                   account, pull-requests, blocked-by (the blockers could not be read,
+                                   or only some of them), resume, comments, permission (the role of an
                                    author could not be read, so that author is not trusted), plan (ACCOUNT
                                    is unknown, so plan and question comments were not evaluated), refs,
                                    remote-branches, local-branches, pushed (the commits or the pull
@@ -133,7 +139,7 @@ Status lines start with "#":
                                    manifests, worktree
 
 Limits, each reported as a SKIPPED line when it is hit: the newest 100 pull requests that close the
-issue, the newest 100 cross-references, the newest 100 comments, the first 30 mentioned numbers and
+issue, the newest 100 cross-references, the newest 100 comments, the first 100 blockers, the first 30 mentioned numbers and
 the first 40 manifests.
 
 Exits non-zero, with the reason on stderr and nothing on stdout, when the argument is missing or not
@@ -166,6 +172,10 @@ query($owner: String!, $name: String!, $number: Int!) {
         author { __typename login }
         labels(first: 50) { nodes { name } }
         assignees(first: 20) { nodes { login } }
+        blockedBy(first: %(page)d) {
+          totalCount
+          nodes { number state stateReason repository { nameWithOwner } }
+        }
         comments(last: %(page)d) {
           totalCount
           nodes { databaseId body createdAt author { login __typename } }
@@ -338,6 +348,19 @@ def is_trusted(repo, comment, account):
             skipped("permission", f"{login}: {reason}")
         return None
     return role in TRUSTED_ROLES
+
+
+def print_blockers(connection):
+    """One BLOCKEDBY line per blocker, and `# SKIPPED blocked-by` when the issue has more than were read."""
+    nodes = [node for node in connection["nodes"] if node and node.get("repository")]
+    for node in nodes:
+        state = node["state"].lower()
+        reason = (node.get("stateReason") or "").lower()
+        if state != "closed" or reason not in ("completed", "not_planned", "duplicate"):
+            reason = None
+        emit("BLOCKEDBY", f"{node['repository']['nameWithOwner']}#{node['number']}", state, reason)
+    if connection["totalCount"] > len(nodes):
+        skipped("blocked-by", f"only {len(nodes)} of {connection['totalCount']} blockers were read")
 
 
 def print_plan_state(repo, issue, comments, login):
@@ -784,6 +807,7 @@ def main():
         ("closedByPullRequestsReferences", "pull-requests"),
         ("timelineItems", "pull-requests"),
         ("comments", "comments"),
+        ("blockedBy", "blocked-by"),
         ("labels", "labels"),
         ("assignees", "assignees"),
     ):
@@ -855,6 +879,9 @@ def main():
             "PR", f"#{pull_number}", node["state"].lower(), relation,
             node["headRefName"] if trusted else None, node["title"] if trusted else None,
         )
+    if "blocked-by" in partial:
+        skipped("blocked-by", partial["blocked-by"])
+    print_blockers(issue["blockedBy"])
 
     comments = issue["comments"]
     if "comments" in partial:

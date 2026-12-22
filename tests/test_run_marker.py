@@ -428,6 +428,25 @@ class ExemptionTest(unittest.TestCase):
         self.check(read, "held")
         self.counted_after_a_run(read)
 
+    def test_blocked(self):
+        for name, blocker in {
+            "open": line("BLOCKEDBY", "o/r#2", "open", "-"),
+            "not planned": line("BLOCKEDBY", "o/r#2", "closed", "not_planned"),
+            "unread": "# SKIPPED blocked-by: boom",
+        }.items():
+            with self.subTest(name):
+                read = out(plan(), blocker)
+                self.check(read, "blocked")
+                self.counted_after_a_run(read)
+
+    def test_completed_blocker_is_counted(self):
+        self.assertEqual(alone(out(plan(), line("BLOCKEDBY", "o/r#2", "closed", "completed")))[0], "MARK")
+
+    def test_blocker_lines_are_not_compared(self):
+        before = out(plan(), line("BLOCKEDBY", "o/r#2", "open", "-"))
+        after = out(plan(), line("BLOCKEDBY", "o/r#2", "closed", "completed"))
+        self.assertEqual(ran(before, after), MARKED)
+
     def test_open_questions_with_the_waiting_label(self):
         read = out(questions(), labels="auto-work,needs-decision")
         self.check(read, "questions-open")
