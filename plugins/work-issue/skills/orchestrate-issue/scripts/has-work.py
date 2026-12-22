@@ -13,13 +13,14 @@ Needs `gh` with the `repo` scope. For each argument, in the given order (the `ow
 as for run-context.py; a bare word is an error) one issue search (`user:<login>`, archived repositories
 left out, oldest first), read in pages of 100: the next page is requested only when no issue of the pages so far is
 a hit, until there is a hit or all results have been seen. Each further issue without a hit costs one more
-`issue-context.py` run (unless it is an Nx update issue). The search index can lag behind a label set just before the
+`issue-context.py` run (unless it is an Nx update issue or a feature issue). The search index can lag behind a label set just before the
 call, so such an issue is found by the next tick. Checking a page takes time, and an issue that leaves the search
 meanwhile shifts the later results forward, so an issue at a page boundary can be missed in this check; the next
 tick finds it. A search that reports itself incomplete, holds more than 1000 results or whose pages end before its
 total is a failed check (255), unless a hit on an earlier page ended the check before that page was read. Every
-listed issue that is not a
-recognised Nx update issue (first rule) is read with `issue-context.py` (work-issue skill), and the rule per issue is:
+listed issue that is neither a
+recognised Nx update issue nor a feature issue (the first two rules) is read with `issue-context.py` (work-issue skill),
+and the rule per issue is:
   - a recognised Nx update issue (it carries the label `nx-migrate`, compared case-insensitively, or its title,
     stripped, contains `update` (not preceded by a letter, digit or `_`), whitespace, `nx`, whitespace, `to`,
     whitespace and then either a digit, optionally after a `v`, or `latest` not followed by a letter, digit, `_`
@@ -28,6 +29,10 @@ recognised Nx update issue (first rule) is read with `issue-context.py` (work-is
     work-issue (the decision recorded in #356); the `orchestrate-issue` session replaces a mistaken `auto-work`
     on such an issue, this script stays read-only. The same rule is in run-context.py and in the text of
     `orchestrate-issue` and `propose-auto-work` (docs/coupling.md)
+  - a feature issue (it carries the label `feature`, compared case-insensitively): no hit, and `issue-context.py` is
+    not run for it. A feature is cut into sub-issues with the `plan-feature` skill and is never planned or worked
+    itself; its sub-issues are issues like any other. The same rule is in the text of `plan-issue`, `work-issue`,
+    `orchestrate-issue`, `propose-auto-work` and `inbox` (docs/coupling.md)
   - a blocked issue: no hit, also when it has an own PR or pushed branch. Blocked is a `BLOCKEDBY` line for an
     open issue, or for a closed one whose reason is not `completed`, or a `# SKIPPED blocked-by` line (the
     blockers could not be read). An issue with an open blocker is silent, whatever its other blockers are.
@@ -147,6 +152,7 @@ CONTEXT_TIMEOUT = 600  # issue-context.py makes one 60-second role lookup per di
 SEARCH_LIMIT = 1000  # the search API returns at most this many results
 DEFAULT_LABEL = "auto-work"
 NX_LABEL = "nx-migrate"
+FEATURE_LABEL = "feature"
 NX_TITLE = re.compile(r"\bupdate\s+nx\s+to\s+(latest(?![\w-])|v?\d)", re.IGNORECASE)
 WAITING_LABEL = "needs-decision"
 UNREADABLE = {"account", "plan"}  # always fail; "comments" fails only without a QUESTIONS line
@@ -171,6 +177,11 @@ def nx_issue(title, labels):
     if any(isinstance(name, str) and name.casefold() == NX_LABEL for name in labels or ()):
         return True
     return isinstance(title, str) and NX_TITLE.search(title.strip()) is not None
+
+
+def feature_issue(labels):
+    """True for a feature issue: it carries the label `feature` (case-insensitive)."""
+    return any(isinstance(name, str) and name.casefold() == FEATURE_LABEL for name in labels or ())
 
 
 def run(command, cwd=None, timeout=TIMEOUT):
@@ -521,8 +532,8 @@ def listing(target, label, is_owner):
 
 
 def hit(repo, number, names, title=None):
-    """The kind of hit for the issue, or None when it waits, is blocked or is an Nx update issue."""
-    if nx_issue(title, names):
+    """The kind of hit for the issue, or None when it waits, is blocked or is an Nx update or feature issue."""
+    if nx_issue(title, names) or feature_issue(names):
         return None
     lines = context(repo, number)
     block = blocked(lines)

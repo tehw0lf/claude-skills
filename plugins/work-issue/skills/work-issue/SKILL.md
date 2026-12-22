@@ -31,6 +31,7 @@ Stop and report, without touching anything, when:
 
 - `CHECKOUT` is `mismatch` or `unknown`: the current directory is not a checkout of the issue's repository. Every later step would read, branch and open the PR in the wrong repository, with a `Closes #<n>` that points at an unrelated issue there
 - `ISSUE` is `closed`
+- the `ISSUE` line lists the label `feature` (compared case-insensitively): a feature issue is never planned or worked, also when an older plan stands on it. It is cut into sub-issues with the `plan-feature` skill, and each sub-issue is worked as an issue of its own
 - a `PR` line is `open` and `closes`: somebody is on it. Name the PR. A second branch for the same issue produces two diverging fixes and one of them is thrown away. The one exception is this account's own PR on the current plan or the plan it adopts (the last field of the `PLAN` line), which is continued ("Resume an own PR" below)
 - the issue has assignees and the user who asked for this work is not one of them. Running unsupervised, the test is the `ACCOUNT` line, the login `gh` works as: any assignee other than that login. The issue is claimed; name the assignee
 - `WORKTREE` is `dirty`: the uncommitted work is not yours to move or stash. Ask the user, or report when running unsupervised
