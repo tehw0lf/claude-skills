@@ -20,7 +20,9 @@ Output, one tab-separated line:
   NONE   <reason>
            post nothing. incomplete-read: the read could not be taken as complete, say so in the report.
            result: the run left a write and there is no count to reset. The others are exemptions that apply
-           only when nothing was spawned: not-taken, nx, closed, held, questions-open, parked, waiting-pr, foreign
+           only when nothing was spawned: not-taken, nx, closed, held, blocked, questions-open, parked, waiting-pr,
+           foreign. blocked is blocked() of has-work.py: a blocker that is open, was closed without `completed`,
+           or could not be read
            waiting-pr is `waiting` of resume_state() in has-work.py: an unanswered stop marker on the PR head,
            except a `pending-check` one whose PR is conflicting or whose required checks all pass by now
 
@@ -85,7 +87,8 @@ SOURCES = {
     "FINISHSTOP": {"comments", "plan", "account", "query"},
 }
 # field counts of the lines that are compared; a line of another shape ends the run instead of being ignored
-FIELDS = {"ISSUE": 7, "PR": 6, "QUESTIONS": 4, "PLAN": 7, "RESUME": 10, "PUSHED": 5, "FINISHSTOP": 7, "RUNSTOP": 6}
+FIELDS = {"ISSUE": 7, "PR": 6, "QUESTIONS": 4, "PLAN": 7, "RESUME": 10, "PUSHED": 5, "FINISHSTOP": 7, "RUNSTOP": 6,
+          "BLOCKEDBY": 4}
 RESUME_MERGEABLE = 4
 # per kind of line the fields that a failed role lookup lowers: {field index: (index to look at, lowered value)}
 LOWERED = {
@@ -231,6 +234,8 @@ def exemption(lines, not_taken):
         return "incomplete-read"
     if has_work.held(lines):
         return "held"
+    if has_work.blocked(lines):
+        return "blocked"
     questions = first(lines, "QUESTIONS")
     # without the label has-work.py still takes the issue, so such a run is counted
     if questions and questions[3] == "open" and has_work.WAITING_LABEL in labels:

@@ -31,6 +31,9 @@ Output, one tab-separated line each:
   ERROR  has-work.py  unexpected line: <line>          a line of has-work.py that is none of the above
   NONE                                                 no repository has work and none failed
 
+What has-work.py writes to stderr is passed on to this script's stderr, on every exit code: besides the
+reason of a failure that is one line per blocked issue that waits for a person.
+
 Exit codes: 0 done; 1 at least one ERROR line (every other repository was still dispatched); 255 nothing was
 started: a bad argument, has-work.py failing as a whole (its reason follows on stderr; with `owner/repo`
 arguments a missing `gh` is an ERROR line per repository instead), or the running instances that cannot be
@@ -99,8 +102,8 @@ def main():
         found = subprocess.run([sys.executable, HAS_WORK, "--all", *rest], capture_output=True, text=True)
     except OSError as error:
         fail(f"cannot run has-work.py: {error}")
+    sys.stderr.write(found.stderr)  # also after a good check: it names the blocked issues that wait for a person
     if found.returncode not in (0, 1, 2):
-        sys.stderr.write(found.stderr)
         fail(f"has-work.py failed with exit {found.returncode}; nothing was started")
     out, reason = run(["systemctl", "--user", "list-units", template.replace("@.", "@*."), f"--state={RUNNING}",
                        "--plain", "--no-legend", "--no-pager"])

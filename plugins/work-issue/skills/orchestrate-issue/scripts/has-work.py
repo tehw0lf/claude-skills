@@ -24,6 +24,11 @@ recognised Nx update issue (first rule) is read with `issue-context.py` (work-is
     work-issue (the decision recorded in #356); the `orchestrate-issue` session replaces a mistaken `auto-work`
     on such an issue, this script stays read-only. The same rule is in run-context.py and in the text of
     `orchestrate-issue` and `propose-auto-work` (docs/coupling.md)
+  - a blocked issue: no hit, also when it has an own PR or pushed branch. Blocked is a `BLOCKEDBY` line for an
+    open issue, or for a closed one whose reason is not `completed`, or a `# SKIPPED blocked-by` line (the
+    blockers could not be read). The first is silent. The other two need a person, and the session could only
+    report them: they are named in one line on stderr, with what releases the issue (removing the "blocked by"
+    relation or closing the blocker as `completed`; readable blockers). No exit code or stdout line changes
   - an issue with `needs-decision`: no hit while its newest `QUESTIONS` line is `open`, i.e. it waits
     for the owner. The planner removes the label only after it has read the answer, so a label-only
     test would skip an answered issue for good. The session does not read the label either: it decides
@@ -210,6 +215,39 @@ def context(repo, number):
         out = run([sys.executable, ISSUE_CONTEXT, f"{repo}#{number}"], cwd=scratch,
                   timeout=CONTEXT_TIMEOUT)
     return out.splitlines()
+
+
+def blocked(lines):
+    """None, or (state, blockers) of an issue that its "blocked by" relations hold back. The states, in order of
+    precedence: `open` (the open blockers, as `owner/repo#n`), `check` (the closed ones whose reason is not
+    `completed`, each as `owner/repo#n (<reason or ->)`), `unread` (a `# SKIPPED blocked-by` line; no names)."""
+    still_open, unfinished, unread = [], [], False
+    for line in lines:
+        fields = line.split("\t")
+        if fields[0] == "BLOCKEDBY" and len(fields) == 4:
+            if fields[2] != "closed":
+                still_open.append(fields[1])
+            elif fields[3] != "completed":
+                unfinished.append(f"{fields[1]} ({fields[3]})")
+        elif line.startswith("# SKIPPED blocked-by:"):
+            unread = True
+    if still_open:
+        return "open", still_open
+    if unfinished:
+        return "check", unfinished
+    if unread:
+        return "unread", []
+    return None
+
+
+def blocked_notice(repo, number, state, blockers):
+    """The stderr line for a blocked issue that only a person can release."""
+    if state == "check":
+        text = (f"closed without `completed`: {', '.join(blockers)}; a person checks whether the issue still "
+                'applies and removes the "blocked by" relation, or closes the blocker as completed')
+    else:
+        text = "the blockers could not be read; the issue is taken once they can be"
+    print(f"has-work.py: {repo}#{number} is blocked: {text}", file=sys.stderr)
 
 
 def waiting(repo, number, lines):
@@ -473,10 +511,15 @@ def listing(target, label, is_owner, every=False):
 
 
 def hit(repo, number, names, title=None):
-    """The kind of hit for the issue, or None when it waits or is an Nx update issue."""
+    """The kind of hit for the issue, or None when it waits, is blocked or is an Nx update issue."""
     if nx_issue(title, names):
         return None
     lines = context(repo, number)
+    block = blocked(lines)
+    if block:
+        if block[0] != "open":
+            blocked_notice(repo, number, *block)
+        return None
     if WAITING_LABEL in names and waiting(repo, number, lines):
         return None
     if parked(lines) or foreign_line(lines) or held(lines):
