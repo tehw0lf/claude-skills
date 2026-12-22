@@ -420,6 +420,11 @@ class ExemptionTest(unittest.TestCase):
             self.check(read, "nx")
             self.counted_after_a_run(read)
 
+    def test_feature(self):
+        read = out(plan(), labels="auto-work,Feature")
+        self.check(read, "feature")
+        self.counted_after_a_run(read)
+
     def test_closed(self):
         self.check(out(plan(), state="closed"), "closed")
 

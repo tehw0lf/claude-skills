@@ -20,7 +20,7 @@ Output, one tab-separated line:
   NONE   <reason>
            post nothing. incomplete-read: the read could not be taken as complete, say so in the report.
            result: the run left a write and there is no count to reset. The others are exemptions that apply
-           only when nothing was spawned: not-taken, nx, closed, held, blocked, questions-open, parked, waiting-pr,
+           only when nothing was spawned: not-taken, nx, feature, closed, held, blocked, questions-open, parked, waiting-pr,
            foreign. blocked is blocked() of has-work.py: a blocker that is open, was closed without `completed`,
            or could not be read
            waiting-pr is `waiting` of resume_state() in has-work.py: an unanswered stop marker on the PR head,
@@ -228,6 +228,8 @@ def exemption(lines, not_taken):
         return "not-taken"
     if has_work.nx_issue(title[1] if title and len(title) > 1 else None, labels):
         return "nx"
+    if has_work.feature_issue(labels):
+        return "feature"
     if issue[2] == "closed":
         return "closed"
     if incomplete(lines):
