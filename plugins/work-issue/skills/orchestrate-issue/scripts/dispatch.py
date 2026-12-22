@@ -32,7 +32,9 @@ Output, one tab-separated line each:
   NONE                                                 no repository has work and none failed
 
 What has-work.py writes to stderr is passed on to this script's stderr, on every exit code: besides the
-reason of a failure that is one line per blocked issue that waits for a person.
+reason of a failure that is one line per issue with a blocker closed without `completed` (a person releases it) or
+with unread blockers (tried again at the next check), for the issues has-work.py reads: it stops at a repository's
+first hit.
 
 Exit codes: 0 done; 1 at least one ERROR line (every other repository was still dispatched); 255 nothing was
 started: a bad argument, has-work.py failing as a whole (its reason follows on stderr; with `owner/repo`
@@ -102,7 +104,7 @@ def main():
         found = subprocess.run([sys.executable, HAS_WORK, "--all", *rest], capture_output=True, text=True)
     except OSError as error:
         fail(f"cannot run has-work.py: {error}")
-    sys.stderr.write(found.stderr)  # also after a good check: it names the blocked issues that wait for a person
+    sys.stderr.write(found.stderr)  # also after a good check: it holds the notices on blocked issues
     if found.returncode not in (0, 1, 2):
         fail(f"has-work.py failed with exit {found.returncode}; nothing was started")
     out, reason = run(["systemctl", "--user", "list-units", template.replace("@.", "@*."), f"--state={RUNNING}",

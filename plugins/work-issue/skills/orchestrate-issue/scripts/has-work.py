@@ -26,9 +26,10 @@ recognised Nx update issue (first rule) is read with `issue-context.py` (work-is
     `orchestrate-issue` and `propose-auto-work` (docs/coupling.md)
   - a blocked issue: no hit, also when it has an own PR or pushed branch. Blocked is a `BLOCKEDBY` line for an
     open issue, or for a closed one whose reason is not `completed`, or a `# SKIPPED blocked-by` line (the
-    blockers could not be read). The first is silent. The other two need a person, and the session could only
-    report them: they are named in one line on stderr, with what releases the issue (removing the "blocked by"
-    relation or closing the blocker as `completed`; readable blockers). No exit code or stdout line changes
+    blockers could not be read). The first is silent. For the other two the session could only report the
+    issue, so it is named in one line on stderr, with what releases it: a closed blocker needs a person, who
+    removes the "blocked by" relation or closes the blocker as `completed`; unread blockers are tried again at
+    the next check. No exit code or stdout line changes
   - an issue with `needs-decision`: no hit while its newest `QUESTIONS` line is `open`, i.e. it waits
     for the owner. The planner removes the label only after it has read the answer, so a label-only
     test would skip an answered issue for good. The session does not read the label either: it decides
@@ -241,7 +242,7 @@ def blocked(lines):
 
 
 def blocked_notice(repo, number, state, blockers):
-    """The stderr line for a blocked issue that only a person can release."""
+    """The stderr line for a blocked issue that is not silently skipped: states `check` and `unread`."""
     if state == "check":
         text = (f"closed without `completed`: {', '.join(blockers)}; a person checks whether the issue still "
                 'applies and removes the "blocked by" relation, or closes the blocker as completed')
