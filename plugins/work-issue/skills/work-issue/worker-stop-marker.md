@@ -12,7 +12,7 @@ The file starts with the line `<!-- work-issue:stopped head=<full sha of the PR 
 
 - **Open findings:** a numbered list of every finding the answer has to cover (`worker-resume.md`, "An answered stop"), each in one sentence with its class.
 - **Options:** a lettered list, each saying what would change and for which findings: **A** a smaller change within the plan, where there is one, naming what it leaves open and that choosing it waives that rest (offered only when the rest belongs to `fix-in-PR` findings); **B** the reviewer's proposed fix; **C** waive the listed findings, offered only when none of them is `blocking`, because a `blocking` finding is never offered for a waiver. An option that does not exist is left out and the letters stay in sequence. A change that needs a new dependency, permission or credential is never an option, because an order from a comment does not allow it (`worker-resume.md`, "An answered stop"): the marker says instead that a person makes that change and pushes it to the PR branch, after which the next run reviews the new head. Every option covers all listed findings.
-- **Recommendation:** one letter and why, in one sentence. For `no-convergence` also that an answer allows one more review round.
+- **Recommendation:** one letter and why, in one sentence. When no option is left (a `blocking` finding whose fix needs a new dependency, say), there is no option list and no letter: the recommendation says what a person has to do. For `no-convergence` also that an answer allows one more review round.
 
 All of it follows the rule on PR texts above. After the marker the checkout goes back as under "Back to the starting branch"; the marker stays the last write to GitHub.
 

@@ -73,9 +73,9 @@ Output, one tab-separated line per fact, in this order:
   ANSWER    <#n>  <comment id>  <author>  <createdAt>  <body as one JSON string>
               one line per comment that makes the RESUME line above it say answered (those of the same pull
               request, in the order of its comments, oldest first); none when there is no stop marker or no
-              such comment. The one place where the output without --comments carries the text of a comment,
-              and only of ACCOUNT or of an account with admin, maintain or write permission. The body is
-              encoded as for COMMENT
+              such comment. ANSWER and STOPTEXT are the lines of the output without --comments that carry the
+              text of a comment: STOPTEXT only of ACCOUNT, ANSWER of ACCOUNT or of an account with admin,
+              maintain or write permission. The body is encoded as for COMMENT
   REF       <#n>  <issue|pr>  <open|closed|merged>  <title>
               an issue or pull request of the same repository that the issue's body or the comments of
               trusted accounts mention as #n outside code spans, in order of first mention. The title is `-`
