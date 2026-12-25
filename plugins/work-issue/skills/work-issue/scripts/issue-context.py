@@ -65,11 +65,11 @@ Output, one tab-separated line per fact, in this order:
               ACCOUNT whose first line is `<!-- work-issue:stopped head=<sha> reason=<kind> -->` (written by
               issue-worker when it stops after the PR exists). answered: a comment after that marker by an
               account with admin, maintain or write permission that is neither a verdict nor a marker
-  STOPTEXT  <#n>  <comment id>  <createdAt>  <newer-verdict|->  <body as one JSON string>
+  STOPTEXT  <#n>  <comment id>  <createdAt>  <createdAt of the newest verdict after it or ->  <body as one JSON string>
               the newest stop marker of the RESUME line above it, one line, only when there is one. The body
               holds what an answer refers to (the numbered findings and lettered options of the marker) and is
-              encoded as for COMMENT. newer-verdict: a verdict was posted after this marker, so an answer
-              to it has been acted on already
+              encoded as for COMMENT. An ANSWER line older than that verdict has been acted on already,
+              one newer than it has not
   ANSWER    <#n>  <comment id>  <author>  <createdAt>  <body as one JSON string>
               one line per comment that makes the RESUME line above it say answered (those of the same pull
               request, in the order of its comments, oldest first); none when there is no stop marker or no
@@ -499,15 +499,16 @@ def print_resume(repo, owner, name, number, pulls, login, plan_id, adopted_id=No
             verdict_head, verdicts, stop[1] if stop else None, stop[2] if stop else None, "answered" if answers else None,
         )
         if stop:
-            newer_verdict = any(
-                ((c.get("author") or {}).get("login") or "").lower() == login.lower()
+            later_verdicts = [
+                c.get("createdAt") or ""
+                for c in nodes
+                if ((c.get("author") or {}).get("login") or "").lower() == login.lower()
                 and (c.get("body") or "").lstrip().split("\n", 1)[0].strip() == VERDICT_HEADING
                 and (c.get("createdAt") or "") > stop[0]
-                for c in nodes
-            )
+            ]
             print("\t".join([
                 "STOPTEXT", f"#{pull_number}", str(stop[3]["databaseId"]), clean(stop[0]),
-                "newer-verdict" if newer_verdict else "-", json.dumps(stop[3].get("body") or "", ensure_ascii=True),
+                clean(max(later_verdicts)) if later_verdicts else "-", json.dumps(stop[3].get("body") or "", ensure_ascii=True),
             ]))
         for comment in answers:
             print("\t".join([

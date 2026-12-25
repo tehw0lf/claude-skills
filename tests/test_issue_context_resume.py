@@ -156,7 +156,7 @@ class AnswerLineTest(unittest.TestCase):
     def test_a_verdict_after_the_marker_is_named(self):
         before = [comment(1, ACCOUNT, VERDICT), comment(2, ACCOUNT, STOP), comment(3, ACCOUNT, "B")]
         cases = {
-            "own verdict": (comment(4, ACCOUNT, VERDICT), "newer-verdict"),
+            "own verdict": (comment(4, ACCOUNT, VERDICT), "2026-01-01T00:00:04Z"),
             "verdict text of a writer": (comment(4, "writer", VERDICT), "-"),
             "own remark": (comment(4, ACCOUNT, "A remark."), "-"),
         }
@@ -164,6 +164,10 @@ class AnswerLineTest(unittest.TestCase):
             with self.subTest(name):
                 (fields,) = of_kind(resume(before + [later]), "STOPTEXT")
                 self.assertEqual(fields[4], expected)
+        # an answer given after the verdict is newer than the time on the line, the one before it is not
+        lines = resume(before + [comment(4, ACCOUNT, VERDICT), comment(5, ACCOUNT, "C")])
+        (fields,) = of_kind(lines, "STOPTEXT")
+        self.assertEqual([answer[4] > fields[4] for answer in of_kind(lines, "ANSWER")], [False, True])
         # a marker written after that verdict starts over
         lines = resume(before + [comment(4, ACCOUNT, VERDICT), comment(5, ACCOUNT, STOP)])
         (fields,) = of_kind(lines, "STOPTEXT")
