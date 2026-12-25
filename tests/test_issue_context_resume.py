@@ -1,4 +1,4 @@
-"""Tests of the RESUME and ANSWER lines that print_resume of issue-context.py (work-issue) writes.
+"""Tests of the RESUME, STOPTEXT and ANSWER lines that print_resume of issue-context.py (work-issue) writes.
 
 No network and no `gh`: the script is loaded by path (its name has a hyphen) and the functions that call `gh`
 (`graphql`, `role_of`) are replaced by stubs. Run from the repository root: python3 -m unittest discover -s tests
@@ -90,7 +90,7 @@ class AnswerLineTest(unittest.TestCase):
             comment(4, "writer", "Agreed."),
         ])
         self.assert_resume(lines, "answered")
-        self.assertEqual([fields[0] for fields in lines], ["RESUME", "ANSWER", "ANSWER"])
+        self.assertEqual([fields[0] for fields in lines], ["RESUME", "STOPTEXT", "ANSWER", "ANSWER"])
         first, second = of_kind(lines, "ANSWER")
         self.assertEqual(first[:5], ["ANSWER", "#7", "3", ACCOUNT, "2026-01-01T00:00:03Z"])
         self.assertEqual(second[:5], ["ANSWER", "#7", "4", "writer", "2026-01-01T00:00:04Z"])
@@ -131,6 +131,43 @@ class AnswerLineTest(unittest.TestCase):
         lines = resume([comments[0], comment(2, ACCOUNT, STOP), comments[1]])
         self.assert_resume(lines, "answered")
         self.assertEqual([fields[2] for fields in of_kind(lines, "ANSWER")], ["3"])
+
+    def test_the_text_of_the_newest_stop_marker_is_printed(self):
+        old = STOP.replace("A finding", "The old finding")
+        newest = STOP.replace("A finding needs a decision.", "1. A finding.\n\n- **A:** fix it\n- **B:** waive finding 1 – Jürgen")
+        lines = resume([
+            comment(1, ACCOUNT, VERDICT),
+            comment(2, ACCOUNT, old),
+            comment(3, ACCOUNT, newest),
+            comment(4, "writer", STOP),  # only the account the agents act as writes markers
+            comment(5, ACCOUNT, "B"),
+        ])
+        self.assertEqual([fields[0] for fields in lines], ["RESUME", "STOPTEXT", "ANSWER"])
+        (fields,) = of_kind(lines, "STOPTEXT")
+        self.assertEqual(len(fields), 6)
+        self.assertEqual(fields[:5], ["STOPTEXT", "#7", "3", "2026-01-01T00:00:03Z", "-"])
+        self.assertTrue(fields[5].isascii())
+        self.assertEqual(json.loads(fields[5]), newest)
+
+    def test_without_a_stop_marker_there_is_no_stop_text(self):
+        lines = resume([comment(1, ACCOUNT, VERDICT), comment(2, "writer", STOP)])
+        self.assertEqual(of_kind(lines, "STOPTEXT"), [])
+
+    def test_a_verdict_after_the_marker_is_named(self):
+        before = [comment(1, ACCOUNT, VERDICT), comment(2, ACCOUNT, STOP), comment(3, ACCOUNT, "B")]
+        cases = {
+            "own verdict": (comment(4, ACCOUNT, VERDICT), "newer-verdict"),
+            "verdict text of a writer": (comment(4, "writer", VERDICT), "-"),
+            "own remark": (comment(4, ACCOUNT, "A remark."), "-"),
+        }
+        for name, (later, expected) in cases.items():
+            with self.subTest(name):
+                (fields,) = of_kind(resume(before + [later]), "STOPTEXT")
+                self.assertEqual(fields[4], expected)
+        # a marker written after that verdict starts over
+        lines = resume(before + [comment(4, ACCOUNT, VERDICT), comment(5, ACCOUNT, STOP)])
+        (fields,) = of_kind(lines, "STOPTEXT")
+        self.assertEqual(fields[2:5], ["5", "2026-01-01T00:00:05Z", "-"])
 
 
 if __name__ == "__main__":
