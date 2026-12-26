@@ -15,8 +15,10 @@ have mode 0700, the file 0600. It starts with the lines `work-issue-saved-change
 then the diff (`git apply` ignores text before the first `diff --git`).
 
   save   writes the staged diff against HEAD and replaces an older file. An empty staged diff is an error.
-  apply  applies the saved diff to the working tree only (no index, no 3-way merge, no rejects), so it applies
-         completely or changes nothing. The file is kept.
+  apply  applies the saved diff to the working tree only (no index, no 3-way merge, no rejects): completely or not
+         at all. git can fail while it writes, after it has rewritten some files; the files the diff names are then
+         put back as they were. A changed submodule pointer is not applied: git answers success and the submodule
+         does not move. The file is kept.
   drop   deletes the file.
 
 Output, one line per fact:
@@ -31,11 +33,13 @@ Output, one line per fact:
 
 Exit 0 with these lines: NONE and REFUSED are answers, not errors. Exit 1 with the reason on stderr for an empty
 staged diff, an unreadable file or header, a missing git, no checkout or a failed git command, and exit 2 for a bad
-argument; the checkout is not changed in any of these cases.
+argument; the checkout is not changed in any of these cases, except when the files of a failed apply cannot be
+put back, which the reason says.
 """
 import argparse
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -116,6 +120,59 @@ def emit(*words):
     sys.stdout.buffer.write(b" ".join(os.fsencode(word) for word in words) + b"\n")
 
 
+def state(path):
+    """What is at the path: None, ("link", target), ("file", content, mode) or ("other",)."""
+    try:
+        mode = os.lstat(path).st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    if stat.S_ISLNK(mode):
+        return ("link", os.readlink(path))
+    if stat.S_ISREG(mode):
+        with open(path, "rb") as handle:
+            return ("file", handle.read(), stat.S_IMODE(mode))
+    return ("other",)
+
+
+def snapshot(top, names):
+    """The state of the files a diff names, and the directories above them that do not exist yet."""
+    files, missing = {}, set()
+    for name in names:
+        path = os.path.join(os.fsencode(top), name)
+        files[path] = state(path)
+        parent = os.path.dirname(path)
+        while not os.path.lexists(parent):
+            missing.add(parent)
+            parent = os.path.dirname(parent)
+    return files, missing
+
+
+def restore(files, missing):
+    """Put a snapshot back; what did not change is not touched."""
+    for path, was in files.items():
+        now = state(path)
+        if was is None and now is not None and now[0] != "other":
+            os.unlink(path)
+    for directory in sorted(missing, key=len, reverse=True):
+        if os.path.isdir(directory) and not os.listdir(directory):
+            os.rmdir(directory)
+    for path, was in files.items():
+        now = state(path)
+        if was is None or was == now or was[0] == "other":
+            continue
+        if now == ("other",):
+            os.rmdir(path)  # a directory where the file was, emptied above
+        elif now is not None:
+            os.unlink(path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if was[0] == "link":
+            os.symlink(was[1], path)
+        else:
+            with open(path, "wb") as handle:
+                handle.write(was[1])
+            os.chmod(path, was[2])
+
+
 def save(ref, plan):
     top = top_level()
     path = patch_path(ref)
@@ -156,8 +213,17 @@ def apply(ref, plan):
         emit("NONE", "other-plan")
         return
     listing = git(["apply", "--numstat", path], cwd=top, check=False)
-    done = listing if listing.returncode != 0 else git(["apply", "--whitespace=nowarn", path], cwd=top, check=False)
+    if listing.returncode != 0:
+        emit("REFUSED", message(listing))
+        return
+    names = git(["apply", "--numstat", "-z", path], cwd=top).stdout.split(b"\0")
+    files, missing = snapshot(top, [name.split(b"\t", 2)[2] for name in names if name])
+    done = git(["apply", "--whitespace=nowarn", path], cwd=top, check=False)
     if done.returncode != 0:
+        try:
+            restore(files, missing)
+        except OSError as error:
+            raise Failure(f"git failed ({message(done)}) and the files it changed cannot be put back: {error}") from error
         emit("REFUSED", message(done))
         return
     emit("APPLIED", path)

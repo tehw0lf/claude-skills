@@ -173,6 +173,27 @@ class NotAppliedTest(SavedChangeCase):
         self.assertIn("modified.txt", lines[0])
         self.assertEqual(self.status(), "", "not even the new file")
 
+    def test_write_that_fails_half_way_is_undone(self):
+        # git finds no conflict here, rewrites modified.txt and then cannot create sub/new.txt: `sub` is a file
+        self.write("modified.txt", "one\nTWO\nthree\n")
+        (self.repo / "deleted.txt").unlink()
+        self.write("added/new.txt", "new\n")
+        self.write("sub/new.txt", "new\n")
+        self.git("add", "-A")
+        self.save()
+        self.clean_up()
+        self.write("sub", "a file\n")
+        self.commit("moved")
+        self.write("modified.txt", "one\ntwo\nthree\nedited before the call\n")
+        lines = self.apply()
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("REFUSED "), lines)
+        self.assertIn("sub/new.txt", lines[0])
+        self.assertEqual(self.status(), " M modified.txt\n")
+        self.assertEqual((self.repo / "modified.txt").read_text(), "one\ntwo\nthree\nedited before the call\n")
+        self.assertEqual((self.repo / "deleted.txt").read_text(), "gone\n")
+        self.assertFalse((self.repo / "added").exists())
+
     def test_no_file(self):
         self.assertEqual(self.apply(), ["NONE missing"])
         self.assertEqual(self.status(), "")

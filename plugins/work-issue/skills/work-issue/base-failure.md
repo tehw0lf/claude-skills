@@ -4,6 +4,7 @@ The change is finished, but validation stays red for a reason that is not the ch
 
 **Conditions.** All of them have to hold; otherwise this is an ordinary stop of step 7, with the clean-up of `stopping.md`:
 
+- no commit of this run exists yet: step 8 has not committed. A validation that fails later, after a review fix or a branch update, stops as the rules for an open pull request say (stop marker, no clean-up of `stopping.md`): the change is already committed, and the order below would save only what came after it, with the version bump reverted
 - every remaining failure is shown to be the same on the untouched default branch, in the separate working tree of step 7: the same command, and the same failing tests or the same error
 - every other validation command passed or is recorded as not runnable. Each one was run: a chain such as `a && b` stops at its first failure, so the commands after it are run on their own before they count
 - not resume mode and not finish mode: their change is already on the remote, so there is nothing to save, and they stop as their files say
@@ -41,4 +42,4 @@ The change is finished, but validation stays red for a reason that is not the ch
 
    A failure is reported and not worked around. The next run finds the issue of 4 again instead of opening a second one.
 7. **With a user present**, show the issue text and ask before 4 and 6 write anything. Unsupervised, both are done without asking.
-8. **Report** the failing commands and tests, the path of the saved change (in the report only, never on GitHub), the issue and the relation, and that a later run works this issue again once that issue is closed as completed.
+8. **Report** the failing commands and tests, the path of the saved change (in the report only, never on GitHub), the issue and the relation, and, when the relation was added (or was there), that a later run works this issue again once that issue is closed as completed; without it, that nothing holds this issue back and the next run takes it again.
