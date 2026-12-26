@@ -104,7 +104,7 @@ Call it by its full path (its docstring holds the rules). It prints one line, an
 - `NONE incomplete-read`: post nothing and report "run not marked: the issue could not be read completely".
 - any other `NONE <reason>`: post nothing.
 
-A non-zero exit is reported with its reason, and nothing is posted for that issue. Post a comment as in step 4 (`comment.md` with `Write` into a `mktemp -d` directory, `gh issue comment <n> -R <owner/repo> --body-file <path>/comment.md`). The marker, and with `hold` the label after it, are the last writes for the issue in the run. Reason: `has-work.py` and `dispatch.py` are read-only and the worker leaves nothing on GitHub when it stops before a PR, so the session is the one place that can leave the counter on the issue, where it survives a new clone and a restarted timer and where a person sees it.
+A non-zero exit is reported with its reason, and nothing is posted for that issue. Post a comment as in step 4 (`comment.md` with `Write` into a `mktemp -d` directory, `gh issue comment <n> -R <owner/repo> --body-file <path>/comment.md`). The marker, and with `hold` the label after it, are the last writes for the issue in the run. Reason: `has-work.py` and `dispatch.py` are read-only and a worker that stops before a PR usually leaves nothing on GitHub (the exceptions are the finish marker and the issue and relation of `base-failure.md`), so the session is the one place that can leave the counter on the issue, where it survives a new clone and a restarted timer and where a person sees it.
 
 ### 7. Report
 

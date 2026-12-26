@@ -250,6 +250,15 @@ class SaveAndDropTest(SavedChangeCase):
         self.assertFalse(self.patch.exists())
         self.assertEqual(self.run_script("drop", REF)[:2], (0, "NONE missing\n"))
 
+    def test_owner_with_an_underscore(self):
+        # issue-context.py and has-work.py accept it, so the change of such an issue has to be saved too
+        self.write("modified.txt", "x\n")
+        self.git("add", "-A")
+        code, output, error = self.run_script("save", "Octo_Corp/r#1", "--plan", "100")
+        self.assertEqual(code, 0, error)
+        path = self.state / "work-issue" / "saved-changes" / "octo_corp" / "r" / "1.patch"
+        self.assertEqual(output.splitlines()[0], f"SAVED {path}")
+
     def test_outside_a_checkout(self):
         outside = self.dir / "outside"
         outside.mkdir()

@@ -41,7 +41,7 @@ import sys
 import tempfile
 
 # the reference becomes a path, so every part is checked: no separator, and no part that is `.` or `..`
-REF = re.compile(r"([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)#([1-9][0-9]*)")
+REF = re.compile(r"([A-Za-z0-9_][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)#([1-9][0-9]*)")
 PLAN = re.compile(r"[1-9][0-9]*")
 HEADER = re.compile(rb"work-issue-saved-change\nplan ([1-9][0-9]*)\nbase ([0-9a-f]{40,64})\n\n")
 # whatever the user's configuration says (prefixes, context, renames, drivers, colour), the diff applies
