@@ -19,7 +19,7 @@ Take the newest comment of the plan the line names (read it with `gh api repos/<
 Adopt only when both hold:
 
 1. **The plans match in substance:** goal, cause, files and what changes in each, tests. Wording, base commit and line numbers may differ.
-2. **The PR or branch implements the plan:** read `git diff refs/remotes/origin/<default>...refs/remotes/origin/<branch>` in the checkout (`gh pr diff <n>` for a PR; fetch first) and compare it with the **Changes** of the new plan. The head you judge is the head you name in the comment.
+2. **The PR or branch implements the plan:** read `git diff refs/remotes/origin/<default>...refs/remotes/origin/<branch>` in the checkout (`gh pr diff <n>` for a PR; fetch first) and compare it with the **Changes** and **Version** of the new plan (its version bump is named under **Version** alone). The head you judge is the head you name in the comment.
 
 Otherwise ask.
 
