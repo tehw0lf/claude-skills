@@ -65,12 +65,17 @@ Output, one tab-separated line per fact, in this order:
               ACCOUNT whose first line is `<!-- work-issue:stopped head=<sha> reason=<kind> -->` (written by
               issue-worker when it stops after the PR exists). answered: a comment after that marker by an
               account with admin, maintain or write permission that is neither a verdict nor a marker
+  STOPTEXT  <#n>  <comment id>  <createdAt>  <createdAt of the newest verdict after it or ->  <body as one JSON string>
+              the newest stop marker of the RESUME line above it, one line, only when there is one. The body
+              holds what an answer refers to (the numbered findings and lettered options of the marker) and is
+              encoded as for COMMENT. An ANSWER line older than that verdict has been acted on already,
+              one newer than it has not
   ANSWER    <#n>  <comment id>  <author>  <createdAt>  <body as one JSON string>
               one line per comment that makes the RESUME line above it say answered (those of the same pull
               request, in the order of its comments, oldest first); none when there is no stop marker or no
-              such comment. The one place where the output without --comments carries the text of a comment,
-              and only of ACCOUNT or of an account with admin, maintain or write permission. The body is
-              encoded as for COMMENT
+              such comment. ANSWER and STOPTEXT are the lines of the output without --comments that carry the
+              text of a comment: STOPTEXT only of ACCOUNT, ANSWER of ACCOUNT or of an account with admin,
+              maintain or write permission. The body is encoded as for COMMENT
   REF       <#n>  <issue|pr>  <open|closed|merged>  <title>
               an issue or pull request of the same repository that the issue's body or the comments of
               trusted accounts mention as #n outside code spans, in order of first mention. The title is `-`
@@ -430,7 +435,8 @@ CODE = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
 
 def print_resume(repo, owner, name, number, pulls, login, plan_id, adopted_id=None):
     """RESUME lines: one per open pull request that closes the issue and that this account wrote in this
-    repository (not a fork), each followed by one ANSWER line per comment that makes it say answered.
+    repository (not a fork), each followed by the STOPTEXT line of its newest stop marker and one ANSWER line
+    per comment that makes it say answered.
     Whether it is the account's own work on the current plan is for the caller to compare; the lines only
     carry the facts. Anyone can comment on a PR, so verdicts and stop markers count only from `login`, and
     only comments without a marker by an account with admin, maintain or write permission count as an
@@ -475,7 +481,7 @@ def print_resume(repo, owner, name, number, pulls, login, plan_id, adopted_id=No
             else:
                 marker = STOP_MARKER.fullmatch(first)
                 if marker:
-                    stop = (comment.get("createdAt") or "", marker.group(1), marker.group(2))
+                    stop = (comment.get("createdAt") or "", marker.group(1), marker.group(2), comment)
         answers = []  # the comments after the newest stop marker that count as an answer, oldest first
         if stop:
             for comment in nodes:
@@ -492,6 +498,18 @@ def print_resume(repo, owner, name, number, pulls, login, plan_id, adopted_id=No
             "RESUME", f"#{pull_number}", pull["headRefOid"], plan, (pull.get("mergeable") or "UNKNOWN").lower(),
             verdict_head, verdicts, stop[1] if stop else None, stop[2] if stop else None, "answered" if answers else None,
         )
+        if stop:
+            later_verdicts = [
+                c.get("createdAt") or ""
+                for c in nodes
+                if ((c.get("author") or {}).get("login") or "").lower() == login.lower()
+                and (c.get("body") or "").lstrip().split("\n", 1)[0].strip() == VERDICT_HEADING
+                and (c.get("createdAt") or "") > stop[0]
+            ]
+            print("\t".join([
+                "STOPTEXT", f"#{pull_number}", str(stop[3]["databaseId"]), clean(stop[0]),
+                clean(max(later_verdicts)) if later_verdicts else "-", json.dumps(stop[3].get("body") or "", ensure_ascii=True),
+            ]))
         for comment in answers:
             print("\t".join([
                 "ANSWER", f"#{pull_number}", str(comment["databaseId"]), clean(comment["author"]["login"]),
