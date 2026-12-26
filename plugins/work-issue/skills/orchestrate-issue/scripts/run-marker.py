@@ -30,8 +30,9 @@ The read that gives the marker its values (the read after the run, or the only r
 `# SKIPPED account` or `# SKIPPED plan` line, or a `# SKIPPED comments` line other than the one for a thread of
 more than 100 comments: its PLAN and RUNSTOP lines may be missing, so a marker would replace the real count.
 
-A run left a write when the two reads differ in the ISSUE state or in a PR, QUESTIONS, PLAN, RESUME, PUSHED or
-FINISHSTOP line. The mergeable field of RESUME is not compared (GitHub changes it by itself), and a line that is
+A run left a write when the two reads differ in the ISSUE state, in a PR, QUESTIONS, PLAN, RESUME, PUSHED or
+FINISHSTOP line, or in which blockers the BLOCKEDBY lines name (their state and close reason are not compared: a
+blocker changes state without the run). The mergeable field of RESUME is not compared (GitHub changes it by itself), and a line that is
 missing in one read counts as unchanged when that read has a `# SKIPPED` line for a source of that kind of line:
 counting either would reset the count after a run that left nothing. One exception: in the read before the run,
 the line for a window (`only the newest 100 of <N>` comments or pull requests, N above 100) excuses nothing. The
@@ -85,6 +86,7 @@ SOURCES = {
     "QUESTIONS": {"comments", "plan", "account", "query"},
     "PLAN": {"comments", "plan", "account", "query"},
     "FINISHSTOP": {"comments", "plan", "account", "query"},
+    "BLOCKEDBY": {"blocked-by", "query"},
 }
 # field counts of the lines that are compared; a line of another shape ends the run instead of being ignored
 FIELDS = {"ISSUE": 7, "PR": 6, "QUESTIONS": 4, "PLAN": 7, "RESUME": 10, "PUSHED": 5, "FINISHSTOP": 7, "RUNSTOP": 6,
@@ -180,6 +182,8 @@ def compared(lines):
             found[(kind, "")] = fields
         elif kind in ("PR", "PUSHED", "FINISHSTOP", "RESUME"):
             found[(kind, fields[1])] = fields
+        elif kind == "BLOCKEDBY":
+            found[(kind, fields[1])] = fields[:2]  # the relation only: a blocker changes state without the run
     return found
 
 
