@@ -194,6 +194,26 @@ class NotAppliedTest(SavedChangeCase):
         self.assertEqual((self.repo / "deleted.txt").read_text(), "gone\n")
         self.assertFalse((self.repo / "added").exists())
 
+    def test_failed_write_after_a_directory_became_a_file_is_undone(self):
+        self.write("d/a", "a\n")
+        self.write("keep", "keep\n")
+        self.commit("a directory")
+        (self.repo / "d" / "a").unlink()
+        (self.repo / "d").rmdir()
+        self.write("d", "now a file\n")
+        self.write("keep", "kept\n")
+        self.write("zz/new", "new\n")
+        self.git("add", "-A")
+        self.save()
+        self.clean_up()
+        self.write("zz", "a file\n")
+        self.commit("moved")
+        lines = self.apply()
+        self.assertTrue(lines[0].startswith("REFUSED "), lines)
+        self.assertEqual(self.status(), "")
+        self.assertEqual((self.repo / "d" / "a").read_text(), "a\n")
+        self.assertEqual((self.repo / "keep").read_text(), "keep\n")
+
     def test_no_file(self):
         self.assertEqual(self.apply(), ["NONE missing"])
         self.assertEqual(self.status(), "")

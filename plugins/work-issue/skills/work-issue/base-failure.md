@@ -2,7 +2,7 @@
 
 The change is finished, but validation stays red for a reason that is not the change's. Nothing is committed or pushed: the change is saved outside the checkout, the failure gets an issue of its own, and the worked issue is marked as blocked by it. A later run applies the saved change (step 5 of `SKILL.md`), validates it and goes on as usual. Without this, the clean-up's `abandoned.diff` in a temporary directory would be all that is left of the change, and no run reads that file.
 
-**Conditions.** All of them have to hold; otherwise this is an ordinary stop of step 7, with the clean-up of `stopping.md`:
+**Conditions.** All of them have to hold; otherwise this is an ordinary stop: with the clean-up of `stopping.md` while nothing is committed, and, for a run that has committed, resume mode and finish mode, as their own rules say:
 
 - no commit of this run exists yet: step 8 has not committed. A validation that fails later, after a review fix or a branch update, stops as the rules for an open pull request say (stop marker, no clean-up of `stopping.md`): the change is already committed, and the order below would save only what came after it, with the version bump reverted
 - every remaining failure is shown to be the same on the untouched default branch, in the separate working tree of step 7: the same command, and the same failing tests or the same error
@@ -30,8 +30,10 @@ The change is finished, but validation stays red for a reason that is not the ch
    One that names every remaining failing command and test is used. Otherwise create one issue for all remaining failures, not one per failing command: with two issues, the fix of each would fail on the other's failure, and the two would block each other. Write the body with the file tools into the temporary directory: the first line `<!-- work-issue:base-failure -->`, a blank line, the origin line `*[work-issue] issue for a failure of the default branch, written by the work-issue skill*`, a blank line, then the failing commands, the failing tests with `file:line` (or the error where no test fails), that they fail on the untouched default branch at which commit, and the cause only when you saw it in the code. No log output, no local paths, no links, no label (a person decides whether it gets `auto-work`), and no mention of the worked issue: the relation of 6 shows it.
 
    ```bash
-   gh issue create -R <owner/repo> --title "<what fails on the default branch>" --body-file <temporary directory>/base-failure-issue.md
+   gh issue create -R <owner/repo> --title '<what fails on the default branch>' --body-file <temporary directory>/base-failure-issue.md
    ```
+
+   The title is single-quoted and contains no `'`: it names commands and tests, and inside double quotes the shell would run a backtick or `$(...)` in such a name.
 
 5. **Before an existing issue is used**, read its blockers: `gh issue view <m> -R <owner/repo> --json blockedBy`. When it is blocked by the worked issue, add no relation: report that the two wait for each other and that a person decides.
 6. **Mark the worked issue**, as its own command:
@@ -42,4 +44,4 @@ The change is finished, but validation stays red for a reason that is not the ch
 
    A failure is reported and not worked around. The next run finds the issue of 4 again instead of opening a second one.
 7. **With a user present**, show the issue text and ask before 4 and 6 write anything. Unsupervised, both are done without asking.
-8. **Report** the failing commands and tests, the path of the saved change (in the report only, never on GitHub), the issue and the relation, and, when the relation was added (or was there), that a later run works this issue again once that issue is closed as completed; without it, that nothing holds this issue back and the next run takes it again.
+8. **Report** the failing commands and tests, the path of the saved change (in the report only, never on GitHub), the issue and the relation, and, when the relation was added (or was there), that a later run works this issue again once that issue is closed as completed; without it, that no relation holds this issue back: the next run takes it again, until the run marker of an orchestrated run holds it (from the third run in a row without a write on the same plan).

@@ -151,14 +151,18 @@ def restore(files, missing):
     """Put a snapshot back; what did not change is not touched."""
     for path, was in files.items():
         now = state(path)
-        if was is None and now is not None and now[0] != "other":
+        # also a file or link where a directory was, so that the files below it can be written again
+        if was in (None, ("other",)) and now is not None and now != ("other",):
             os.unlink(path)
     for directory in sorted(missing, key=len, reverse=True):
         if os.path.isdir(directory) and not os.listdir(directory):
             os.rmdir(directory)
     for path, was in files.items():
         now = state(path)
-        if was is None or was == now or was[0] == "other":
+        if was is None or was == now:
+            continue
+        if was == ("other",):
+            os.makedirs(path, exist_ok=True)
             continue
         if now == ("other",):
             os.rmdir(path)  # a directory where the file was, emptied above
