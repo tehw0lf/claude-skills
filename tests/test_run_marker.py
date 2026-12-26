@@ -56,6 +56,10 @@ def pushed(plan_id=100, head=HEAD, branch="fix/7-x"):
     return line("PUSHED", branch, head, 2, plan_id)
 
 
+def blocked_by(ref="o/r#8", state="open", reason="-"):
+    return line("BLOCKEDBY", ref, state, reason)
+
+
 def finish_stop(attempt=2, plan_id=100, head=HEAD, answered="-"):
     return line("FINISHSTOP", "fix/7-x", head, plan_id, attempt, "validation", answered)
 
@@ -102,6 +106,23 @@ class ComparisonTest(unittest.TestCase):
         for name, (before, after) in cases.items():
             with self.subTest(name):
                 self.assertEqual(ran(before, after), ("NONE", "result"))
+
+    def test_new_blocker_is_a_result(self):
+        # the worker marks the issue as blocked by the issue of a default-branch failure (base-failure.md)
+        self.assertEqual(ran(out(plan()), out(plan(), blocked_by())), ("NONE", "result"))
+        counted = out(plan(), run_stop(1))
+        self.assertEqual(ran(counted, out(plan(), run_stop(1), blocked_by())), ("RESET", "100"))
+
+    def test_state_of_a_blocker_is_not_compared(self):
+        before = out(plan(), blocked_by())
+        after = out(plan(), blocked_by(state="closed", reason="completed"))
+        self.assertEqual(ran(before, after), MARKED)
+
+    def test_blockers_missing_in_the_before_read_are_no_write(self):
+        for source in ("blocked-by", "query"):
+            with self.subTest(source):
+                before = out(plan(), f"# SKIPPED {source}: boom")
+                self.assertEqual(ran(before, out(plan(), blocked_by())), MARKED)
 
     def test_mergeable_field_of_resume_is_not_compared(self):
         before = out(plan(), resume(mergeable="unknown"))
