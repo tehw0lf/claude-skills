@@ -60,7 +60,7 @@ Post the verdict file verbatim with `gh pr comment <PR> -R <owner>/<repo> --body
 
 **A fix beyond the plan.** A resumed PR and a finished branch skip the skill's step 3, so there you have not read the plan: read it first, with `gh api repos/<owner/repo>/issues/comments/<id> -q .body` for the id of the `PLAN … current` line. This applies to everything that compares with the plan, an answered stop included. When it cannot be read, fix nothing and stop (reason `other`): a guess would either write code nobody planned or ask the owner about a fix the plan already covers. Before you change anything for the findings of a verdict, decide for each `fix-in-PR` finding what its fix needs. It goes beyond the plan when it needs one of these:
 
-- a file that the plan names neither under **Changes** nor under **Tests** and that the PR's diff does not touch yet (the version file, its lockfile and a changelog excepted)
+- a file that the plan names neither under **Changes** nor under **Tests** and that the PR's diff does not touch yet (the version file, its lockfile, sub-package manifests that only mirror the version and a changelog excepted)
 - a special case, an option or a behaviour that the plan does not name
 - a new dependency or permission
 - something that contradicts **Decisions**
