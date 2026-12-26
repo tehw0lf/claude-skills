@@ -149,6 +149,25 @@ def snapshot(top, names):
 
 def restore(files, missing):
     """Put a snapshot back; what did not change is not touched."""
+    # A name below a link was read through the link, so it has no state of its own to put back. Where the link
+    # became a directory, what is named below it goes, so that the directory is empty and the link can return.
+    for link in [path for path, was in files.items() if was is not None and was[0] == "link"]:
+        below = [path for path in files if path.startswith(link + b"/")]
+        for path in below:
+            del files[path]
+        if state(link) != ("other",):
+            continue
+        parents = set()
+        for path in below:
+            if state(path) not in (None, ("other",)):
+                os.unlink(path)
+            parent = os.path.dirname(path)
+            while parent != link:
+                parents.add(parent)
+                parent = os.path.dirname(parent)
+        for directory in sorted(parents, key=len, reverse=True):
+            if os.path.isdir(directory) and not os.listdir(directory):
+                os.rmdir(directory)
     for path, was in files.items():
         now = state(path)
         # also a file or link where a directory was, so that the files below it can be written again

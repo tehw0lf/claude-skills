@@ -194,6 +194,31 @@ class NotAppliedTest(SavedChangeCase):
         self.assertEqual((self.repo / "deleted.txt").read_text(), "gone\n")
         self.assertFalse((self.repo / "added").exists())
 
+    def test_failed_write_after_a_link_became_a_directory_is_undone(self):
+        # the link's target holds files of the same names, so the names below the link are read through it
+        self.write("real/x", "x\n")
+        self.write("real/sub/y", "y\n")
+        self.write("keep", "keep\n")
+        os.symlink("real", self.repo / "link")
+        self.commit("a link")
+        (self.repo / "link").unlink()
+        self.write("link/x", "new x\n")
+        self.write("link/sub/y", "new y\n")
+        self.write("keep", "kept\n")
+        self.write("zz/new", "new\n")
+        self.git("add", "-A")
+        self.save()
+        self.clean_up()
+        self.write("zz", "a file\n")
+        self.commit("moved")
+        lines = self.apply()
+        self.assertTrue(lines[0].startswith("REFUSED "), lines)
+        self.assertEqual(self.status(), "")
+        self.assertEqual(os.readlink(self.repo / "link"), "real")
+        self.assertEqual((self.repo / "real" / "x").read_text(), "x\n")
+        self.assertEqual((self.repo / "real" / "sub" / "y").read_text(), "y\n")
+        self.assertEqual((self.repo / "keep").read_text(), "keep\n")
+
     def test_failed_write_after_a_directory_became_a_file_is_undone(self):
         self.write("d/a", "a\n")
         self.write("keep", "keep\n")
