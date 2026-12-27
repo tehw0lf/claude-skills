@@ -283,7 +283,7 @@ First stop every background command of this run that is still running (with its 
 Two directories are kept, and the report names them:
 
 - the directory that holds `abandoned.diff` (`stopping.md`): it is the only copy of the discarded work
-- the temporary directory of step 1 when the clean-up of `stopping.md` stopped early (a quoted path, a failing `comm`, `grep` or `check-ignore`, a refused switch): a person needs the listing from before the run to finish it. Its `base` working tree is removed all the same
+- the temporary directory of step 1 when the clean-up of `stopping.md` was needed but did not run to its end (`stopping.md` could not be read, or the clean-up stopped early: a quoted path, a refused switch, a command that failed or was denied): a person needs the listing from before the run to finish it. Its `base` working tree is removed all the same
 
 The report says that the other directories were removed, or which paths are left and why.
 
