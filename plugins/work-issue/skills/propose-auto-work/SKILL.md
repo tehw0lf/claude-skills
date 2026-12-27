@@ -7,7 +7,7 @@ allowed-tools: Bash, AskUserQuestion, Agent
 
 # Propose auto-work
 
-Turns "this issue could run unattended" into the label `auto-work` that `orchestrate-issue` reads, one issue at a time and only on the user's answer. The inbox lists candidates (issues without assignee, open closing PR, `needs-decision` label or `nx-migrate` label) and hands the ones the user picks to this skill as quoted `'owner/repo#n'` references. Without arguments, ask the user for the references; do not search for issues here.
+Turns "this issue could run unattended" into the label `auto-work` that `orchestrate-issue` reads, one issue at a time and only on the user's answer. The inbox lists candidates (step 4 of the `inbox` skill says which issues qualify) and hands the ones the user picks to this skill as quoted `'owner/repo#n'` references. Without arguments, ask the user for the references; do not search for issues here.
 
 **Interactive only.** The skill asks a question per issue, so it does not run in a scheduled or unattended session. Reason: the label allows a later unattended merge (`orchestrate-issue`, step 1), so the person who sets it has to decide for each issue, with its current plan where one exists and, without one, knowing that `orchestrate-issue` plans it unattended before it works and merges.
 
