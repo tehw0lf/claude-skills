@@ -30,7 +30,7 @@ Stop the same way when the `ISSUE` line lists the label `feature` (compared case
 
 Stop the same way when the `ISSUE` line lists the label `owner-step` (compared case-insensitively): an owner step is never planned or worked. A person does the step and closes the issue as completed. Report that.
 
-Stop the same way on a `# SKIPPED labels` line: the labels could not be read, so neither `feature` nor `owner-step` could be checked, and the `-` in the `ISSUE` line does not mean that the issue has no labels. Nothing is written to the issue. Report that.
+Stop the same way on a `# SKIPPED labels` line: the labels could not be read, or only some of them, so neither `feature` nor `owner-step` could be checked. The `-` in the `ISSUE` line of an unread list does not mean that the issue has no labels, and a list read in part may lack the label that decides. Nothing is written to the issue. Report that.
 
 An open `PR` that closes the issue and has no `RESUME` line (somebody else's, a fork, or one that could not be read) and an own PR whose `RESUME` plan field is `-` stay stops; a `PUSHED` line with plan field `-` is somebody's branch and stays as it is.
 
