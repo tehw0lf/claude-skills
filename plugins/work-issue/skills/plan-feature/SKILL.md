@@ -7,7 +7,7 @@ allowed-tools: Bash, Read, Write, AskUserQuestion
 
 # Cut one feature into issues
 
-A feature is an issue with the label `feature`. This skill cuts it into native sub-issues, each one pull request's worth of work or one step a person does by hand (an owner step), and sets their order with native "blocked by" relations. It only cuts: each sub-issue that is not an owner step gets its implementation plan from `plan-issue` when it is due. The feature issue itself is never planned or worked, and it is closed by hand, after someone has checked that the whole works. One repository per feature.
+A feature is an issue with the label `feature`. This skill cuts it into native sub-issues, each one pull request's worth of work or one step a person does by hand (an owner step), labels each owner step `owner-step`, and sets their order with native "blocked by" relations. It only cuts: each sub-issue that is not an owner step gets its implementation plan from `plan-issue` when it is due. An owner step is an issue with the label `owner-step`, and that label keeps planner, worker and orchestrator away from it. The feature issue itself is never planned or worked, and it is closed by hand, after someone has checked that the whole works. One repository per feature.
 
 **Interactive only.** The user sees the whole cut and confirms it before any issue is created, so the skill does not run in a scheduled or unattended session and no agent runs it. Reason: a wrong cut creates several issues at once, each of which can later be worked and merged on its own.
 
@@ -51,7 +51,7 @@ Then the parts that exist already, so that a second or interrupted run adds to t
 # the sub-issues: total, then one line per sub-issue
 gh issue view <n> -R <owner/repo> --json subIssues --jq '.subIssues.totalCount, (.subIssues.nodes[] | [.number, .state, .url] | @tsv)'
 # parts that were created but never attached: issues of ACCOUNT with the marker of this feature and no parent
-gh issue list -R <owner/repo> --state all --author <ACCOUNT> --limit 1000 --json number,state,title,parent,body --jq '"listed \(length)", (.[] | select(.parent == null and (.body | startswith("<!-- work-issue:feature-part feature=<n> -->"))) | [.number, .state, .title] | @tsv)'
+gh issue list -R <owner/repo> --state all --author <ACCOUNT> --limit 1000 --json number,state,title,parent,body,labels --jq '"listed \(length)", (.[] | select(.parent == null and (.body | startswith("<!-- work-issue:feature-part feature=<n> -->"))) | [.number, .state, .title, ([.labels[].name] | join(","))] | @tsv)'
 ```
 
 For each sub-issue, first its author and relations, without its text:
@@ -106,7 +106,7 @@ An existing sub-issue is kept as it is: its text is not rewritten, it is not clo
 
 Before the bodies, show a separate list headed "Derived or assumed": for each entry the value, the part it is in, and what it was derived from (the user's answer or the sentence of the feature) or "assumed". Write "none" when it is empty. The list belongs to the confirmation only and is written into no body. Reason: inside a full body such a value is easy to miss, and once confirmed it reads like the user's decision.
 
-Then show the whole cut: for every part the title and the full body as they will be posted, its blockers, whether it is an **owner step**, and whether it is **new**, **existing** (with its number) or **to be attached**; also every relation that would be added to an existing issue, and what is left out. Then ask once (`AskUserQuestion`) whether to create exactly this; the question names how many entries the list "Derived or assumed" has. Create nothing before that answer. A change the user asks for means rebuilding the list, showing the changed cut and asking again.
+Then show the whole cut: for every part the title and the full body as they will be posted, its blockers, whether it is an **owner step**, and whether it is **new**, **existing** (with its number) or **to be attached**; also every relation that would be added to an existing issue, and what is left out. Say that every owner step gets the label `owner-step`, and that the label is created when the repository has none. Every issue that exists already, is an owner step in this cut and lacks the label is shown with "label to be added": an existing sub-issue, an unattached part, or an open issue that takes the place of a new owner step, whether or not its body has the `**Owner step:**` form of the template below (a body is read only under the author rule of step 2). Its labels are printed by the relations command of step 2, which works for any issue. Adding the label does not rewrite the text, so it keeps to the rule that existing sub-issues are kept. Then ask once (`AskUserQuestion`) whether to create exactly this; the question names how many entries the list "Derived or assumed" has. Create nothing before that answer. A change the user asks for means rebuilding the list, showing the changed cut and asking again.
 
 The body of a new part:
 
@@ -140,22 +140,24 @@ In both forms the first line is the marker, exactly, with the feature's number a
 
 ### 5. Create
 
-In dependency order, so that every blocker exists before the part it blocks. For each new part write the body with `Write` into the temporary directory, then, as one command of its own:
+When the confirmed cut has an owner step (new, existing or to be attached), check the label before the first create, as its own command, `gh api repos/<owner/repo>/labels/owner-step`: only a reported HTTP 404 means it is missing, then `gh label create owner-step -R <owner/repo> --description "a step a person does by hand, never planned or worked" --color D4C5F9`; any other failure stops before anything is created. An existing or unattached owner step that was confirmed with "label to be added" gets it with `gh issue edit <m> -R <owner/repo> --add-label owner-step`.
+
+Then create in dependency order, so that every blocker exists before the part it blocks. For each new part write the body with `Write` into the temporary directory, then, as one command of its own:
 
 ```bash
 gh issue create -R <owner/repo> --title '<title>' --body-file <temporary directory>/part-<k>.md --parent <n> --blocked-by <numbers, comma-separated>
 ```
 
-Leave out `--blocked-by` for a part without blockers. The title is single-quoted and contains no `'`. No label and no milestone.
+Leave out `--blocked-by` for a part without blockers. The title is single-quoted and contains no `'`. An owner step is created with `--label owner-step` added to that command; every other part gets no label. No milestone.
 
-**When a create fails, never run it again right away.** `gh` creates the issue first and sets parent and blockers afterwards, and prints no URL when that second step fails, so the issue may exist. Run the two listings of step 2 again. A part that is there is repaired (`gh issue edit <m> -R <owner/repo> --parent <n>`, `gh issue edit <m> -R <owner/repo> --add-blocked-by <k>`); only a part that is in neither listing is created. When the same step fails again, stop and report what exists and what is missing: the next run picks it up.
+**When a create fails, never run it again right away.** `gh` creates the issue first and sets parent and blockers afterwards, and prints no URL when that second step fails, so the issue may exist. Run the two listings of step 2 again. A part that is there is repaired (`gh issue edit <m> -R <owner/repo> --parent <n>`, `gh issue edit <m> -R <owner/repo> --add-blocked-by <k>`, and for an owner step that lacks the label `gh issue edit <m> -R <owner/repo> --add-label owner-step`); only a part that is in neither listing is created. When the same step fails again, stop and report what exists and what is missing: the next run picks it up.
 
 Relations for existing or attached issues are set the same way, each with its own `gh issue edit` call.
 
 ### 6. Check and report
 
-Read the result back: the sub-issue listing of step 2, and for each sub-issue its blockers. Compare with the confirmed cut and report every difference. Then clean up as step 3 says, and name in the report what is left.
+Read the result back: the sub-issue listing of step 2, and for each sub-issue its blockers and labels (the relations command of step 2 prints both). Compare with the confirmed cut and report every difference, an owner step without the label `owner-step` included. Then clean up as step 3 says, and name in the report what is left.
 
-Report each part with its number, link and blockers; which parts can start now (no blocker, or every blocker closed as `completed`); every part held by a blocker that is closed for another reason, with that blocker and the reason (the blocker line of step 2 shows none, so read it with `gh issue view <blocker URL> --json stateReason -q .stateReason`); and what was left out. List the open owner steps separately, each with its number, link and the parts it holds back: a person does them and closes them by hand as `completed`, they are not for `plan-issue` or `propose-auto-work`, and they are not counted among the parts that can start now. Say that the feature issue stays open until someone has checked the whole and closed it, that each part that is not an owner step is planned when it is due (`plan-issue`), and that `propose-auto-work` is the way to let those parts run unattended.
+Report each part with its number, link and blockers; which parts can start now (no blocker, or every blocker closed as `completed`); every part held by a blocker that is closed for another reason, with that blocker and the reason (the blocker line of step 2 shows none, so read it with `gh issue view <blocker URL> --json stateReason -q .stateReason`); and what was left out. List the open owner steps separately, each with its number, link and the parts it holds back: a person does them and closes them by hand as `completed`, they are not for `plan-issue` or `propose-auto-work` (the skills that select, plan or work issues refuse them by the label `owner-step`), and they are not counted among the parts that can start now. Say that the feature issue stays open until someone has checked the whole and closed it, that each part that is not an owner step is planned when it is due (`plan-issue`), and that `propose-auto-work` is the way to let those parts run unattended.
 
 **Done when** the sub-issues and relations on GitHub match the confirmed cut, or the report says where they do not.
