@@ -1,5 +1,6 @@
 """Black-box test of plugins/inbox/skills/inbox/scripts/collect.py --owner: the --contributed mode and the
-names of the failed queries, against a fake `gh`.
+names of the failed queries, and the labels of an issue (the query and the `# SKIPPED labels` line), against a
+fake `gh`.
 
 No network and no `gh` login are needed. The script is run as a subprocess with a fake `gh` first on PATH;
 the fake answers from a fixture (tests/fixtures/collect/<name>.json, GitHub's GraphQL shape, written by hand,
@@ -57,9 +58,10 @@ else:
 
 
 class CollectOwner(unittest.TestCase):
-    def run_script(self, args, fail=None, fixture=None):
+    def run_script(self, args, fail=None, fixture=None, ignore=None):
         """Run the script with `args` against tests/fixtures/collect/owner.json, or against `fixture` (a dict)
-        when given; return (CompletedProcess, [kind of each graphql call], cursors of the contributed calls).
+        when given; `ignore` is the text of the inbox-ignore file.
+        Return (CompletedProcess, [kind of each graphql call], cursors of the contributed calls).
         The fields of each graphql call ({"kind", "query", "q", "owner", "name", ...}) are left in
         self.graphql_calls."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -74,6 +76,9 @@ class CollectOwner(unittest.TestCase):
             env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
                        FAKE_GH_FIXTURE=str(fixture_file), FAKE_GH_LOG=str(log),
                        XDG_CACHE_HOME=str(Path(tmp) / "cache"), XDG_CONFIG_HOME=str(Path(tmp) / "config"))
+            if ignore is not None:
+                (Path(tmp) / "config").mkdir()
+                (Path(tmp) / "config" / "inbox-ignore").write_text(ignore)
             env.pop("INBOX_OWNER", None)
             env.pop("FAKE_GH_FAIL", None)
             if fail:
@@ -103,6 +108,48 @@ class CollectOwner(unittest.TestCase):
 
     def header(self, proc):
         return dict(part.split("=", 1) for part in proc.stdout.splitlines()[0].split()[1:])
+
+    def issues_fixture(self, *labels):
+        """owner.json with one search hit in acme/full per (number, labels returned, totalCount)."""
+        fixture = json.loads((FIXTURES / "owner.json").read_text())
+        nodes = [{"__typename": "Issue", "number": number, "title": "t", "url": "https://github.com/x",
+                  "updatedAt": "2026-01-01T00:00:00Z", "author": {"__typename": "User", "login": "someone"},
+                  "labels": {"totalCount": total, "nodes": [{"name": f"l{i}"} for i in range(returned)]},
+                  "repository": {"nameWithOwner": "acme/full"}, "assignees": {"nodes": []},
+                  "closedByPullRequestsReferences": {"nodes": []}}
+                 for number, returned, total in labels]
+        fixture["search"]["data"]["search"].update(issueCount=len(nodes), nodes=nodes)
+        return fixture
+
+    def label_lines(self, proc):
+        return [line for line in proc.stdout.splitlines() if line.startswith("# SKIPPED labels")]
+
+    def issue_refs(self, proc):
+        return [line.split("\t")[3] for line in proc.stdout.splitlines() if line.startswith("5\tISSUE\t")]
+
+    def test_cut_label_list_is_reported(self):
+        proc, _, _ = self.run_script(["--owner", "acme"], fixture=self.issues_fixture((7, 100, 101)))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.label_lines(proc), ["# SKIPPED labels acme/full#7: only 100 of 101 labels were read"])
+        self.assertEqual(self.issue_refs(proc), ["#7"])
+
+    def test_search_asks_for_100_labels(self):
+        self.run_script(["--owner", "acme"])
+        (call,) = self.calls_of("search")
+        self.assertIn("labels(first: 100) { totalCount nodes { name } }", call["query"])
+
+    def test_complete_label_list_is_not_reported(self):
+        proc, _, _ = self.run_script(["--owner", "acme"], fixture=self.issues_fixture((1, 100, 100), (2, 0, 0)))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.label_lines(proc), [])
+        self.assertEqual(sorted(self.issue_refs(proc)), ["#1", "#2"])
+
+    def test_ignored_issue_is_not_reported(self):
+        proc, _, _ = self.run_script(["--owner", "acme"], fixture=self.issues_fixture((7, 100, 101)),
+                                     ignore="acme/full#7\n")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.label_lines(proc), [])
+        self.assertEqual(self.issue_refs(proc), [])
 
     def test_default_n_and_filter(self):
         proc, queries, cursors = self.run_script(["--owner", "Acme", "--contributed"])

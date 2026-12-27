@@ -50,7 +50,8 @@ kinds: 1 SECURITY (ref dependabot | code-scanning, state "<n> open, max <severit
                    ("npm_and_yarn in /app"), state is the conclusion, updated is when the run was created)
        3 PR       (ref #n, state "<checks>/<review decision>[/draft]", updated is the last activity)
        4 DEPS     (a PR opened by dependabot or renovate; as PR)
-       5 ISSUE    (ref #n, state is the comma-separated labels, "bot" prepended for bot-opened issues,
+       5 ISSUE    (ref #n, state is the comma-separated labels (the first 100), "bot" prepended for
+                   bot-opened issues,
                    updated is the last activity; assignees is the comma-separated logins and closing the
                    open pull requests that would close the issue, as "#n" or "owner/repo#n", from the
                    first 10 of each)
@@ -72,7 +73,10 @@ Status lines start with "#":
                                            be read; its search is not run either) and
                                            "dependabot <owner>/*" (repositories report no alerts but the token
                                            lacks admin permission to tell that from unreadable, or they have
-                                           Dependabot alerts disabled; hidden by a "dependabot" ignore rule).
+                                           Dependabot alerts disabled; hidden by a "dependabot" ignore rule) and
+                                           "labels <owner/repo>#<n>" (an issue with more labels than the 100
+                                           read: the exception to "items are missing", it is listed, with
+                                           only part of its labels; none for an issue an ignore rule hides).
 
 Ignore rules come from $XDG_CONFIG_HOME/inbox-ignore (default ~/.config/inbox-ignore): one glob per
 line, a line starting with "#" is a comment. A glob is matched against "owner/repo" (hides everything
@@ -181,7 +185,7 @@ query($q: String!, $cursor: String) {
       __typename
       ... on Issue {
         number title url updatedAt author { __typename login }
-        labels(first: 20) { nodes { name } } repository { nameWithOwner }
+        labels(first: 100) { totalCount nodes { name } } repository { nameWithOwner }
         assignees(first: 10) { nodes { login } }
         closedByPullRequestsReferences(first: 10, includeClosedPrs: false) {
           nodes { number repository { nameWithOwner } }
@@ -491,6 +495,9 @@ def collect(owner, only=None, organisations=(), notes=(), default=False, limit=N
             assignees = closing = "-"
         else:
             labels = [label["name"] for label in item["labels"]["nodes"]]
+            total = item["labels"]["totalCount"]
+            if total > len(labels) and not ignored(rules, name, ref):
+                skipped.append(f"# SKIPPED labels {name}{ref}: only {len(labels)} of {total} labels were read")
             state = ",".join((["bot"] if author.get("__typename") == "Bot" else []) + labels) or "-"
             prio, kind = 5, "ISSUE"
             assignees = ",".join(a["login"] for a in item["assignees"]["nodes"]) or "-"
