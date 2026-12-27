@@ -29,6 +29,7 @@ An issue is **excluded**, with the reason shown to the user, when it:
 
 - is closed (`ISSUE … closed`);
 - has the label `feature` (compared case-insensitively). Reason: a feature issue is never planned or worked; its sub-issues are proposed one by one. When it already carries `auto-work`, say so in the reason; the label is not removed here;
+- has the label `owner-step` (compared case-insensitively). Reason: a person does such a step by hand and closes the issue; no run can resolve it. When it already carries `auto-work`, say so in the reason; the label is not removed here;
 - has a `PR … open … closes` line, also when the PR is the account's own (`RESUME`). Reason: `orchestrate-issue` continues an own PR when the issue is named, so a label adds nothing, and an outside PR is a stop for it;
 - has an assignee other than the `ACCOUNT` login. Reason: the issue is claimed;
 - has the label `needs-decision` or a `QUESTIONS … open` line. Reason: it waits for the owner's answer;

@@ -446,6 +446,11 @@ class ExemptionTest(unittest.TestCase):
         self.check(read, "feature")
         self.counted_after_a_run(read)
 
+    def test_owner_step(self):
+        read = out(plan(), labels="auto-work,Owner-Step")
+        self.check(read, "owner-step")
+        self.counted_after_a_run(read)
+
     def test_closed(self):
         self.check(out(plan(), state="closed"), "closed")
 
