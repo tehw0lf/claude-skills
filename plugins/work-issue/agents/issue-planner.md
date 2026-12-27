@@ -29,5 +29,6 @@ Your final message is the only thing the user sees. Include:
 - the issue, and either the plan, the questions or the close (the link of the close comment and the reason), with the link to the comment you posted, or why you stopped without one (a stop condition of the skill's step 1, with the existing comment link when there is one)
 - for a plan: the goal, the decisions that rules settled, and what is out of scope — in particular newer upstream state that deserves an issue of its own
 - for questions: each question with its options and your recommendation
+- on every way out, the **Side finds** list of the skill's step 5 ("A defect found on the side"), or "none", kept separate from what is out of scope; you open no issue for an entry, whoever started you does
 - what was not verified
 - that your scratch directories were removed, or the paths that are left and why
