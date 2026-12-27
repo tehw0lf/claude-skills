@@ -7,7 +7,7 @@ allowed-tools: Bash, Read, Write, AskUserQuestion
 
 # Cut one feature into issues
 
-A feature is an issue with the label `feature`. This skill cuts it into native sub-issues, each one pull request's worth of work, and sets their order with native "blocked by" relations. It only cuts: each sub-issue gets its implementation plan from `plan-issue` when it is due. The feature issue itself is never planned or worked, and it is closed by hand, after someone has checked that the whole works. One repository per feature.
+A feature is an issue with the label `feature`. This skill cuts it into native sub-issues, each one pull request's worth of work or one step a person does by hand (an owner step), and sets their order with native "blocked by" relations. It only cuts: each sub-issue that is not an owner step gets its implementation plan from `plan-issue` when it is due. The feature issue itself is never planned or worked, and it is closed by hand, after someone has checked that the whole works. One repository per feature.
 
 **Interactive only.** The user sees the whole cut and confirms it before any issue is created, so the skill does not run in a scheduled or unattended session and no agent runs it. Reason: a wrong cut creates several issues at once, each of which can later be worked and merged on its own.
 
@@ -75,9 +75,13 @@ A part is right when:
 - it is **one pull request** that leaves the default branch working when merged alone
 - it says what it changes and has a **"done when"** that someone else can check
 - it can be planned from its own text: `plan-issue` reads the sub-issue, so what it needs from the feature is written into it
-- it is blocked by another part **only where it needs that part's result** (code, an interface, data). An order that is merely convenient is no relation: each relation keeps an issue out of the orchestrator until the blocker is closed as `completed`
+- it is blocked by another part **only where it needs that part's result** (code, an interface, data, a completed owner step). An order that is merely convenient is no relation: each relation keeps an issue out of the orchestrator until the blocker is closed as `completed`
+
+The one exception to "one pull request" and "can be planned" is an **owner step**: something only a person can do outside a pull request (for example create an account, set a secret, change a setting). It is never left as text in another part. It becomes a sub-issue of its own, also when no part waits for it, because the feature is not complete without it. Every part that needs it done is blocked by it, and it is itself blocked by a part whose result it needs. Reason: text holds nothing back, an open blocker does.
 
 Ask the user what the feature leaves open and the code does not settle (`AskUserQuestion`, one question per decision, with the options and a recommendation), and put each answer into the parts it concerns.
+
+While putting the answers into the parts, keep a list of every concrete value or decision in the cut (a number, a name, a limit, a default, a behaviour) that neither the user, the feature text nor the code states literally. Ask about it when only the user can know it and it changes the result; otherwise it stays on the list as derived or assumed.
 
 Before the cut is shown, check it and fix what fails:
 
@@ -86,6 +90,8 @@ Before the cut is shown, check it and fix what fails:
 - the relations have no cycle
 - no part does something the feature does not ask for
 - no part repeats an open issue of `ACCOUNT` (the listing below); where one does and that issue has no parent, ask whether it should become the sub-issue (`gh issue edit <m> -R <owner/repo> --parent <n>`)
+- no part's text contains a manual step of a person that is not a sub-issue of its own
+- every derived or assumed value is on the list
 
 ```bash
 # the number of issues listed, then number, parent (or -) and title; the feature issue itself is listed too when ACCOUNT wrote it, and is no duplicate
@@ -94,11 +100,13 @@ gh issue list -R <owner/repo> --state open --author <ACCOUNT> --limit 1000 --jso
 
 An issue whose parent is another issue than `<n>` belongs to something else: never give it a new parent. Name it with that parent and let the user decide what happens to the part that repeats it. Reason: `gh issue edit --parent` replaces an existing parent without a message, which would take the issue out of the other feature. When the listing says `listed 1000`, tell the user that older issues were not compared.
 
-An existing sub-issue is kept as it is: its text is not rewritten, it is not closed and no relation of it is removed. Where the new cut would need that, say so to the user. A sub-issue closed as `not planned` or `duplicate` is named, and its work is cut again only when the user says so.
+An existing sub-issue is kept as it is: its text is not rewritten, it is not closed and no relation of it is removed. Where the new cut would need that, say so to the user. A manual step found in its text still becomes an owner step of its own, and the relation it needs is shown and confirmed in step 4. A sub-issue closed as `not planned` or `duplicate` is named, and its work is cut again only when the user says so.
 
 ### 4. Confirm
 
-Show the whole cut: for every part the title and the full body as they will be posted, its blockers, and whether it is **new**, **existing** (with its number) or **to be attached**; also every relation that would be added to an existing issue, and what is left out. Then ask once (`AskUserQuestion`) whether to create exactly this. Create nothing before that answer. A change the user asks for means showing the changed cut and asking again.
+Before the bodies, show a separate list headed "Derived or assumed": for each entry the value, the part it is in, and what it was derived from (the user's answer or the sentence of the feature) or "assumed". Write "none" when it is empty. The list belongs to the confirmation only and is written into no body. Reason: inside a full body such a value is easy to miss, and once confirmed it reads like the user's decision.
+
+Then show the whole cut: for every part the title and the full body as they will be posted, its blockers, whether it is an **owner step**, and whether it is **new**, **existing** (with its number) or **to be attached**; also every relation that would be added to an existing issue, and what is left out. Then ask once (`AskUserQuestion`) whether to create exactly this; the question names how many entries the list "Derived or assumed" has. Create nothing before that answer. A change the user asks for means rebuilding the list, showing the changed cut and asking again.
 
 The body of a new part:
 
@@ -113,7 +121,22 @@ The body of a new part:
 **Notes:** decisions and constraints of the feature that this part needs
 ```
 
-The first line is the marker, exactly, with the feature's number and no `#` (a `#` would add a reference to the feature issue). The next run finds an unattached part by it. The body names no other part by number: the order is in the "blocked by" relations, and a sentence in the text would stay when a relation is changed. It holds only what is in the repository's code or the feature issue: no local paths, host names, log excerpts or session links. It follows the repository's rules for issue language; without one, the language of the feature issue.
+The body of a new owner step:
+
+```markdown
+<!-- work-issue:feature-part feature=<n> -->
+*[work-issue] part of a feature, written by the plan-feature skill*
+
+**Owner step:** what the person does and why
+
+**Done when:** the check
+
+A person does this, not a pull request, and closes this issue as completed. Any other close reason keeps the parts waiting for it blocked.
+```
+
+An owner step's body holds no secret value: it names which secret or setting is meant, never its content.
+
+In both forms the first line is the marker, exactly, with the feature's number and no `#` (a `#` would add a reference to the feature issue). The next run finds an unattached part by it. The body names no other part by number: the order is in the "blocked by" relations, and a sentence in the text would stay when a relation is changed. It holds only what is in the repository's code or the feature issue: no local paths, host names, log excerpts or session links. It follows the repository's rules for issue language; without one, the language of the feature issue.
 
 ### 5. Create
 
@@ -133,6 +156,6 @@ Relations for existing or attached issues are set the same way, each with its ow
 
 Read the result back: the sub-issue listing of step 2, and for each sub-issue its blockers. Compare with the confirmed cut and report every difference. Then clean up as step 3 says, and name in the report what is left.
 
-Report each part with its number, link and blockers; which parts can start now (no open blocker); and what was left out. Say that the feature issue stays open until someone has checked the whole and closed it, that each part is planned when it is due (`plan-issue`), and that `propose-auto-work` is the way to let parts run unattended.
+Report each part with its number, link and blockers; which parts can start now (no blocker, or every blocker closed as `completed`); every part held by a blocker that is closed for another reason, with that blocker and the reason (the blocker line of step 2 shows none, so read it with `gh issue view <blocker URL> --json stateReason -q .stateReason`); and what was left out. List the open owner steps separately, each with its number, link and the parts it holds back: a person does them and closes them by hand as `completed`, they are not for `plan-issue` or `propose-auto-work`, and they are not counted among the parts that can start now. Say that the feature issue stays open until someone has checked the whole and closed it, that each part that is not an owner step is planned when it is due (`plan-issue`), and that `propose-auto-work` is the way to let those parts run unattended.
 
 **Done when** the sub-issues and relations on GitHub match the confirmed cut, or the report says where they do not.
