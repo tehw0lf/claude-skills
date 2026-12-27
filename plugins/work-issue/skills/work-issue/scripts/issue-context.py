@@ -134,7 +134,8 @@ Output, one tab-separated line per fact, in this order:
 Status lines start with "#":
   # SKIPPED <source>: <reason>     a source that could not be read, or was read only in part; its
                                    lines are missing or incomplete, not empty. Sources: query (GitHub
-                                   answered with an error next to the data), labels, assignees,
+                                   answered with an error next to the data), labels (the labels could
+                                   not be read, or only some of them), assignees,
                                    account, pull-requests, blocked-by (the blockers could not be read,
                                    or only some of them), resume, comments, permission (the role of an
                                    author could not be read, so that author is not trusted), plan (ACCOUNT
@@ -144,8 +145,8 @@ Status lines start with "#":
                                    manifests, worktree
 
 Limits, each reported as a SKIPPED line when it is hit: the newest 100 pull requests that close the
-issue, the newest 100 cross-references, the newest 100 comments, the first 100 blockers, the first 30 mentioned numbers and
-the first 40 manifests.
+issue, the newest 100 cross-references, the newest 100 comments, the first 100 labels, the first 100 blockers,
+the first 30 mentioned numbers and the first 40 manifests.
 
 Exits non-zero, with the reason on stderr and nothing on stdout, when the argument is missing or not
 an issue reference, `gh` is missing or cannot resolve the repository of the current directory, the issue
@@ -175,7 +176,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       ... on Issue {
         title state body lastEditedAt
         author { __typename login }
-        labels(first: 50) { nodes { name } }
+        labels(first: %(page)d) { totalCount nodes { name } }
         assignees(first: 20) { nodes { login } }
         blockedBy(first: %(page)d) {
           totalCount
@@ -864,6 +865,9 @@ def main():
     for source in ("labels", "assignees", "query"):
         if source in partial:
             skipped(source, partial[source])
+    labels = issue["labels"]
+    if labels["totalCount"] > len(labels["nodes"]):
+        skipped("labels", f"only {len(labels['nodes'])} of {labels['totalCount']} labels were read")
     emit("TITLE", issue["title"])
     emit("DEFAULT", (repository.get("defaultBranchRef") or {}).get("name"))
     emit("CHECKOUT", local or "-", ("match" if local.lower() == repo.lower() else "mismatch") if local else "unknown")
