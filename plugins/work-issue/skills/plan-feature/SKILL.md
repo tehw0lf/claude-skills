@@ -7,7 +7,7 @@ allowed-tools: Bash, Read, Write, AskUserQuestion
 
 # Cut one feature into issues
 
-A feature is an issue with the label `feature`. This skill cuts it into native sub-issues, each one pull request's worth of work or one step a person does by hand (an owner step), and sets their order with native "blocked by" relations. It only cuts: each sub-issue gets its implementation plan from `plan-issue` when it is due. The feature issue itself is never planned or worked, and it is closed by hand, after someone has checked that the whole works. One repository per feature.
+A feature is an issue with the label `feature`. This skill cuts it into native sub-issues, each one pull request's worth of work or one step a person does by hand (an owner step), and sets their order with native "blocked by" relations. It only cuts: each sub-issue that is not an owner step gets its implementation plan from `plan-issue` when it is due. The feature issue itself is never planned or worked, and it is closed by hand, after someone has checked that the whole works. One repository per feature.
 
 **Interactive only.** The user sees the whole cut and confirms it before any issue is created, so the skill does not run in a scheduled or unattended session and no agent runs it. Reason: a wrong cut creates several issues at once, each of which can later be worked and merged on its own.
 
