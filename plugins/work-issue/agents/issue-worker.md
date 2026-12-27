@@ -103,4 +103,5 @@ Your final message is the only thing the user sees. Include:
 - for a resumed PR: the `RESUME` line you started from, the commits you pushed to it, and the marker you posted when you stopped
 - the branch the checkout was left on, and, when it was not switched back to the starting branch, why (dirty tree, git's message)
 - that the scratch directories were removed, or which paths are left and why (a kept one, a denied or failed removal)
+- what a reviewer's summary named as left behind, per round and in this report only: the path of a scratch directory it could not remove, whether that directory holds links that point out of it (or that it could not check), and a `git worktree` registration that may be left; or that every reviewer reported its directories removed; a summary that says neither is named as such
 - what was not verified, and anything out of scope you noticed and left alone
