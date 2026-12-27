@@ -95,6 +95,7 @@ Conventions to keep when editing or adding a skill. Only the first is found in e
 - `changelog-merge.py` and `tests/test_changelog_merge.py`: the version-only and re-bump paragraphs of `worker-merging.md` (arguments, `RESOLVED`, `RENAMED`, `UNCHANGED` and `REFUSED` lines), with the allow rule in `scheduling.md`.
 - `repo-commands.py`: how `tehw0lf/workflows` `test-and-build.yml` composes commands, and steps 4 to 7 of the `work-issue` `SKILL.md`.
 - `dependency-diff.py` and `pr-reviewer.md` (its dependency-file list and the `DEP` and `RESULT` lines), with the allow rule in `scheduling.md`.
+- the prefix `unset VIRTUAL_ENV UV_PROJECT_ENVIRONMENT` of `pr-reviewer.md` and of the `SKILL.md` of `plan-issue` and `work-issue`, with the exact allow rule in `scheduling.md`.
 - The verdict layout of `pr-reviewer.md` and `verdict-layout.md`: `merge-facts.py`, `scripts/review-rounds.py`.
 - `scripts/review-rounds.py` and `tests/test_review_rounds.py`: the `gh` calls and the output lines.
 - `scripts/issue-stats.py` and `tests/test_issue_stats.py`: the marker formats of `plan-issue`, `work-issue` and `issue-context.py`, `scripts/review-rounds.py` (loaded by path), the `gh` calls and the output lines.
