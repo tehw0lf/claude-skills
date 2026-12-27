@@ -68,7 +68,7 @@ An unattached part is shown to the user with the cut and, once confirmed, attach
 
 ### 3. Cut
 
-Read the code on the default branch, in a detached working tree outside the checkout: `git fetch origin`, then `mktemp -d` as its own command (`mktemp -d -p <scratch directory>` when one was given; a non-zero exit or an empty output ends the step), then `git worktree add --detach <that path>/base refs/remotes/origin/<default>` with the printed path written out literally. No shell variable holds the path. Remove it at the end, on every way out: `git worktree remove --force <that path>/base`.
+Read the code on the default branch, in a detached working tree outside the checkout: `git fetch origin`, then `mktemp -d` as its own command (`mktemp -d -p <scratch directory>` when one was given; a non-zero exit or an empty output ends the step), then `git worktree add --detach <that path>/base refs/remotes/origin/<default>` with the printed path written out literally. No shell variable holds the path. Remove both at the end, on every way out, as the last local action before the report: first stop every background command of this run that is still running, then `git worktree remove --force <that path>/base` (only when the working tree was added), then `rm -rf <that path>`, each as its own command with the literal absolute path, without a variable, a glob or a trailing slash. Never remove a directory you were given, the system temp directory or the checkout, and never pass the target of a link. The `rm -rf` runs also when `git worktree remove` failed or was denied; a registration that may be left then is named in the report (`git worktree prune` removes it once the directory is gone). A denied or failed `rm -rf` is not retried in another form: name the path that is left, and whether it holds links that point out of it (or that you could not check). Reason: a repository's instructions can require links to private, untracked files in a scratch copy, and whatever archives, builds from or shares that directory picks up their content.
 
 A part is right when:
 
@@ -131,7 +131,7 @@ Relations for existing or attached issues are set the same way, each with its ow
 
 ### 6. Check and report
 
-Read the result back: the sub-issue listing of step 2, and for each sub-issue its blockers. Compare with the confirmed cut and report every difference. Remove the working tree.
+Read the result back: the sub-issue listing of step 2, and for each sub-issue its blockers. Compare with the confirmed cut and report every difference. Then clean up as step 3 says, and name in the report what is left.
 
 Report each part with its number, link and blockers; which parts can start now (no open blocker); and what was left out. Say that the feature issue stays open until someone has checked the whole and closed it, that each part is planned when it is due (`plan-issue`), and that `propose-auto-work` is the way to let parts run unattended.
 
