@@ -11,6 +11,8 @@ The planner prepares an issue so that the worker can implement it without asking
 
 The plan and the questions are comments on the issue, not files, because the owner sees and answers them there, and because the next run finds them there.
 
+In the report (side finds included) and in the comment, "feature" means only an issue with the label `feature`; anything else is called the issue, the change or the pull request, also when its commit type is `feat`, while literal names (a branch, a commit subject, the skill `plan-feature`) stay as they are. Reason: a feature issue is never planned or worked, only cut with `plan-feature`, so the word on ordinary work reads like that case.
+
 ## Steps
 
 ### 1. Context

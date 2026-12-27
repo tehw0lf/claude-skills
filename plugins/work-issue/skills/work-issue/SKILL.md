@@ -9,6 +9,10 @@ allowed-tools: Bash, Read, Edit, Write, TodoWrite
 
 One issue, one branch, one pull request. Run it inside the checkout of the repository the issue belongs to. The skill carries its own rules so that it also works where no user-level instructions exist (a cloud session, a fresh machine); where the repository's `CLAUDE.md` says something else about validation, versioning, branch names or PR texts, the repository wins.
 
+**Say up front where the run ends.** Before the first command, tell the user in one sentence that this run ends at the open pull request and does not merge it, and that review and merge follow the rule the repository or the user has (unsupervised runs with review and merge are `orchestrate-issue`). The `issue-worker` agent does not say this, since its own file adds the review and the merge. Reason: `orchestrate-issue` merges on its own, and a user who moves between the two otherwise learns the difference only at the end.
+
+**"Feature" in reports** means only an issue with the label `feature`. Anything else is called the issue, the change or the pull request, also when its commit type is `feat`. Literal names (a branch, a commit subject, the skill `plan-feature`) stay as they are. Reason: a feature issue is never worked, only cut with `plan-feature`, so the word on ordinary work reads like that case.
+
 ## Steps
 
 ### 1. Context
